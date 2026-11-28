@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
-
 from creator_app.platform_support import is_termux
+
+import pytest
 
 
 skip_on_termux = pytest.mark.skipif(
