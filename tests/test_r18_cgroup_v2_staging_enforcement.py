@@ -6,6 +6,7 @@ import pytest
 
 from creator_app.agnes.execution.phase3.hardening import CgroupV2Manager
 from creator_app.agnes_runtime import AgnesNervousSystem
+from tests.termux_support import skip_on_termux
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "creator_app" / "skills" / "agnes" / "SKILL.md"
@@ -22,9 +23,27 @@ def test_cgroup_health_requires_cpu_memory_and_pids(tmp_path: Path) -> None:
 
 def test_cgroup_health_ready_for_delegated_required_controllers(tmp_path: Path) -> None:
     (tmp_path / "cgroup.controllers").write_text("io memory pids cpu\n", encoding="utf-8")
+    (tmp_path / "cgroup.subtree_control").write_text("cpu memory pids\n", encoding="utf-8")
     health = CgroupV2Manager(tmp_path).health()
     assert health["ready"] is True
     assert health["missing_controllers"] == []
+
+
+def test_cgroup_health_requires_enabled_controllers(tmp_path: Path) -> None:
+    (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n", encoding="utf-8")
+    (tmp_path / "cgroup.subtree_control").write_text("cpu memory\n", encoding="utf-8")
+    health = CgroupV2Manager(tmp_path).health()
+    assert health["ready"] is False
+    assert health["missing_controllers"] == []
+    assert health["missing_enabled_controllers"] == ["pids"]
+
+
+def test_cgroup_root_can_be_injected_by_trusted_runtime(tmp_path: Path) -> None:
+    (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n", encoding="utf-8")
+    (tmp_path / "cgroup.subtree_control").write_text("cpu memory pids\n", encoding="utf-8")
+    health = CgroupV2Manager(root=tmp_path).health()
+    assert health["root"] == str(tmp_path)
+    assert health["ready"] is True
 
 
 def test_staging_phase3_fails_closed_when_cgroup_not_delegated(
@@ -61,6 +80,7 @@ def test_staging_phase3_fails_closed_when_cgroup_not_delegated(
         )
 
 
+@skip_on_termux
 def test_development_phase3_keeps_truthful_non_production_safe_status(tmp_path: Path) -> None:
     cgroup_root = tmp_path / "not-delegated"
     cgroup_root.mkdir()

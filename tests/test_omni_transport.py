@@ -1,6 +1,8 @@
 import threading
 
 import pytest
+
+pytest.importorskip("cryptography")
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from creator_app.agnes.execution.omni_provider import (
