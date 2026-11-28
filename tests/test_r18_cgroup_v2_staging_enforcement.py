@@ -38,11 +38,10 @@ def test_cgroup_health_requires_enabled_controllers(tmp_path: Path) -> None:
     assert health["missing_enabled_controllers"] == ["pids"]
 
 
-def test_cgroup_root_can_be_configured_by_environment(tmp_path: Path, monkeypatch) -> None:
+def test_cgroup_root_can_be_injected_by_trusted_runtime(tmp_path: Path) -> None:
     (tmp_path / "cgroup.controllers").write_text("cpu memory pids\n", encoding="utf-8")
     (tmp_path / "cgroup.subtree_control").write_text("cpu memory pids\n", encoding="utf-8")
-    monkeypatch.setenv("CKNEXUS_AGNES_CGROUP_ROOT", str(tmp_path))
-    health = CgroupV2Manager().health()
+    health = CgroupV2Manager(root=tmp_path).health()
     assert health["root"] == str(tmp_path)
     assert health["ready"] is True
 
