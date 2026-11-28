@@ -1,10 +1,7 @@
 """Test markers for capabilities unavailable on Android Termux."""
 
-from __future__ import annotations
-
 import os
 import sys
-
 
 IS_TERMUX = (
     sys.platform == "android"
