@@ -9,7 +9,6 @@ import os
 import subprocess
 import time
 from collections.abc import Callable
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -35,14 +34,6 @@ def process_is_running(pid: int) -> bool:
         return False
     except PermissionError:
         return True
-
-    proc_stat = Path(f"/proc/{pid}/stat")
-    try:
-        fields_after_name = proc_stat.read_text(encoding="utf-8").rsplit(")", 1)[1].strip()
-        state = fields_after_name.split(maxsplit=1)[0]
-        return state != "Z"
-    except (FileNotFoundError, IndexError, OSError):
-        pass
 
     try:
         result = subprocess.run(

@@ -25,9 +25,10 @@ class CgroupV2Manager:
 
     REQUIRED_CONTROLLERS = frozenset({"cpu", "memory", "pids"})
 
-    def __init__(self, root: Path | None = None, group_prefix: str = "cknexus-agnes") -> None:
-        configured_root = os.getenv("CKNEXUS_AGNES_CGROUP_ROOT")
-        self.root = root or Path(configured_root or "/sys/fs/cgroup")
+    def __init__(
+        self, root: Path = Path("/sys/fs/cgroup"), group_prefix: str = "cknexus-agnes"
+    ) -> None:
+        self.root = root
         self.group_prefix = group_prefix
 
     def health(self) -> dict[str, object]:
