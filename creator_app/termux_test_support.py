@@ -5,15 +5,20 @@ from __future__ import annotations
 import os
 import sys
 
-import pytest
-
 
 IS_TERMUX = (
     sys.platform == "android"
     or os.environ.get("PREFIX", "").startswith("/data/data/com.termux")
     or bool(os.environ.get("TERMUX_VERSION"))
 )
-skip_on_termux = pytest.mark.skipif(
-    IS_TERMUX,
-    reason="requires host Linux process execution / namespaces unavailable in Termux",
-)
+
+
+def skip_on_termux(test):
+    """Skip a host-only test on Termux without importing pytest at app runtime."""
+    if not IS_TERMUX:
+        return test
+    import pytest
+
+    return pytest.mark.skip(
+        reason="requires host Linux process execution / namespaces unavailable in Termux"
+    )(test)
