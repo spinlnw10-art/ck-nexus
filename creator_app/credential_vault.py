@@ -50,7 +50,7 @@ class EncryptedCredentialVault:
             from cryptography.fernet import Fernet
 
             self._fernet = Fernet(key.encode("ascii") if isinstance(key, str) else key)
-        except (ImportError, ValueError, TypeError) as exc:
+        except (ImportError, OSError, ValueError, TypeError) as exc:
             raise CredentialVaultError(
                 "Credential vault encryption is unavailable or invalid."
             ) from exc
