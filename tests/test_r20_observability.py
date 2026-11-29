@@ -50,7 +50,7 @@ def test_metrics_registry_emits_http_metrics():
 
 
 def test_creator_api_correlation_header_and_metrics(tmp_path: Path):
-    settings = Settings(database_path=tmp_path / "creator.db", mock_ai=True)
+    settings = Settings(allow_tokenless_loopback=True, database_path=tmp_path / "creator.db", mock_ai=True)
     with TestClient(create_app(settings)) as client:
         response = client.get("/health/live", headers={"X-Correlation-ID": "corr-r20"})
         assert response.status_code == 200
