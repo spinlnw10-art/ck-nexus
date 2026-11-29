@@ -262,6 +262,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             resolved_settings,
             authorization,
             request.client.host if request.client else None,
+            forwarded_headers_present=any(
+                request.headers.get(name)
+                for name in (
+                    "forwarded",
+                    "x-forwarded-for",
+                    "x-forwarded-host",
+                    "x-forwarded-proto",
+                    "x-forwarded-port",
+                    "x-real-ip",
+                )
+            ),
         )
 
     def require_connector_fabric() -> ConnectorFabric:
