@@ -6,9 +6,9 @@ Security model (independent of the environment name):
   constant-time comparison.
 * A placeholder token (for example ``CHANGE_ME_RANDOM`` or
   ``replace-with-long-random-token``) is never accepted as a credential.
-* With no token configured, protected routes are reachable only when the runtime is
-  bound to a loopback address *and* the peer is a loopback client. Any other
-  combination is rejected, so a forgotten token cannot expose the API to a network.
+* With no token configured, protected routes are reachable only for direct local
+  requests to a loopback-bound runtime. Requests carrying common proxy-forwarding
+  headers are rejected because a same-host proxy may itself be a loopback peer.
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ def enforce_access_token(
     if not expected:
         if tokenless_access_allowed(settings, client_host, forwarded_headers_present):
             return
-        raise _unauthorized("CKNEXUS_ACCESS_TOKEN is required for non-loopback access to CK-NEXUS.")
+        raise _unauthorized("CKNEXUS_ACCESS_TOKEN is required for network or forwarded access to CK-NEXUS.")
     supplied = ""
     if authorization and authorization.startswith("Bearer "):
         supplied = authorization.removeprefix("Bearer ").strip()
