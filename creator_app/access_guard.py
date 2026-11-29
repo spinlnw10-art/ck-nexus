@@ -76,7 +76,11 @@ def tokenless_access_allowed(
     # A reverse proxy on the same host commonly connects over loopback. In that
     # topology request.client.host is the proxy, not the original Internet client.
     # Do not treat forwarded requests as local-only development traffic.
-    if forwarded_headers_present or not is_loopback_host(settings.bind_host):
+    if (
+        not settings.allow_tokenless_loopback
+        or forwarded_headers_present
+        or not is_loopback_host(settings.bind_host)
+    ):
         return False
     return client_host == _IN_PROCESS_TEST_CLIENT or is_loopback_host(client_host)
 
