@@ -68,8 +68,15 @@ def is_loopback_host(host: str | None) -> bool:
         return False
 
 
-def tokenless_access_allowed(settings: Settings, client_host: str | None) -> bool:
-    if not is_loopback_host(settings.bind_host):
+def tokenless_access_allowed(
+    settings: Settings,
+    client_host: str | None,
+    forwarded_headers_present: bool = False,
+) -> bool:
+    # A reverse proxy on the same host commonly connects over loopback. In that
+    # topology request.client.host is the proxy, not the original Internet client.
+    # Do not treat forwarded requests as local-only development traffic.
+    if forwarded_headers_present or not is_loopback_host(settings.bind_host):
         return False
     return client_host == _IN_PROCESS_TEST_CLIENT or is_loopback_host(client_host)
 
@@ -85,6 +92,7 @@ def enforce_access_token(
     settings: Settings,
     authorization: str | None,
     client_host: str | None,
+    forwarded_headers_present: bool = False,
 ) -> None:
     expected = settings.access_token.strip()
     if expected and is_placeholder_secret(expected):
@@ -96,7 +104,7 @@ def enforce_access_token(
             },
         )
     if not expected:
-        if tokenless_access_allowed(settings, client_host):
+        if tokenless_access_allowed(settings, client_host, forwarded_headers_present):
             return
         raise _unauthorized("CKNEXUS_ACCESS_TOKEN is required for non-loopback access to CK-NEXUS.")
     supplied = ""
