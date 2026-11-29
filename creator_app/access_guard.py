@@ -106,7 +106,9 @@ def enforce_access_token(
     if not expected:
         if tokenless_access_allowed(settings, client_host, forwarded_headers_present):
             return
-        raise _unauthorized("CKNEXUS_ACCESS_TOKEN is required for network or forwarded access to CK-NEXUS.")
+        raise _unauthorized(
+            "CKNEXUS_ACCESS_TOKEN is required for network or forwarded access to CK-NEXUS."
+        )
     supplied = ""
     if authorization and authorization.startswith("Bearer "):
         supplied = authorization.removeprefix("Bearer ").strip()
