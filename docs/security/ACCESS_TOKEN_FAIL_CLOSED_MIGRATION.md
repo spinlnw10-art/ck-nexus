@@ -15,6 +15,23 @@ Network exposure is now decided by the bind address, not by `CKNEXUS_ENVIRONMENT
 `/api/control/*` (unified control) now uses the same guard as `/api/*`.
 `start_full_system_demo.sh` now binds `${CKNEXUS_HOST:-127.0.0.1}` instead of `0.0.0.0`.
 
+## Reverse-proxy requirement
+
+A loopback bind is safe without an access token only for direct local development
+where the application is not published through a reverse proxy, tunnel, ingress,
+port-forwarder, or other network-facing frontend. A same-host reverse proxy connects
+to the application over loopback, so the application otherwise sees the proxy as a
+loopback peer rather than the original Internet client.
+
+**Every network-facing reverse-proxy deployment must configure a real
+`CKNEXUS_ACCESS_TOKEN`**, even when the upstream application binds to
+`127.0.0.1`. The proxy must attach that bearer token to upstream requests and must
+not expose an unauthenticated route to the application. The guard additionally rejects
+tokenless requests carrying common forwarding headers (`Forwarded`,
+`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`,
+`X-Forwarded-Port`, or `X-Real-IP`); this is defence in depth, not a substitute
+for configuring the token because proxy header behavior varies.
+
 ## Deployment impact
 
 * `docker run` of the image without `CKNEXUS_ACCESS_TOKEN` now exits at startup, because
