@@ -42,9 +42,15 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
         "database_path": tmp_path / "auth.db",
         "mock_ai": True,
         "rate_limit_per_minute": 1_000,
-        "allow_tokenless_loopback": True,
     }
     values.update(overrides)
+    if "allow_tokenless_loopback" not in overrides:
+        environment = str(values.get("environment", "development"))
+        bind_host = str(values.get("bind_host", "127.0.0.1"))
+        token = str(values.get("access_token", "")).strip()
+        values["allow_tokenless_loopback"] = (
+            not token and environment in {"development", "test"} and is_loopback_host(bind_host)
+        )
     return Settings(**values)  # type: ignore[arg-type]
 
 
