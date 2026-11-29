@@ -42,6 +42,7 @@ def _settings(tmp_path: Path, **overrides: object) -> Settings:
         "database_path": tmp_path / "auth.db",
         "mock_ai": True,
         "rate_limit_per_minute": 1_000,
+        "allow_tokenless_loopback": True,
     }
     values.update(overrides)
     return Settings(**values)  # type: ignore[arg-type]
@@ -102,6 +103,15 @@ def test_loopback_development_without_token_still_starts(
     _settings(tmp_path, environment=environment, bind_host=bind_host).validate_startup()
 
 
+def test_tokenless_loopback_requires_explicit_opt_in(tmp_path: Path) -> None:
+    settings = _settings(
+        tmp_path, environment="development", bind_host="127.0.0.1", allow_tokenless_loopback=False
+    )
+    with TestClient(create_app(settings)) as client:
+        response = client.get("/api/agents")
+    assert response.status_code == 401
+
+
 def test_production_loopback_without_token_still_refuses(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError, match="Production startup blocked"):
         _settings(tmp_path, environment="production").validate_startup()
@@ -145,7 +155,9 @@ def test_from_env_defaults_to_loopback(monkeypatch: pytest.MonkeyPatch, tmp_path
     monkeypatch.setenv("CKNEXUS_ENVIRONMENT", "development")
     monkeypatch.delenv("CKNEXUS_HOST", raising=False)
     monkeypatch.setenv("CKNEXUS_ACCESS_TOKEN", "")
+    monkeypatch.setenv("CKNEXUS_ALLOW_TOKENLESS_LOOPBACK", "true")
     assert Settings.from_env().bind_host == "127.0.0.1"
+    assert Settings.from_env().allow_tokenless_loopback is True
 
 
 # --- request gate --------------------------------------------------------------
