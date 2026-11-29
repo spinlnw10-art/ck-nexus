@@ -9,7 +9,7 @@ Network exposure is now decided by the bind address, not by `CKNEXUS_ENVIRONMENT
 | `CKNEXUS_HOST` is not loopback (`0.0.0.0`, `::`, LAN IP, hostname) and no real `CKNEXUS_ACCESS_TOKEN` | Started; protected routes open in every non-production environment | **Startup refused** (exit 1) in every environment |
 | `CKNEXUS_ACCESS_TOKEN` is a placeholder (`CHANGE_ME…`, `replace-with-…`, `<…>`, `placeholder`) | Accepted as a real bearer token outside production | **Startup refused** in every environment |
 | `CKNEXUS_ENVIRONMENT` is not one of `development`, `test`, `staging`, `production` | Treated as non-production (no checks) | **Startup refused** |
-| Loopback bind (`127.0.0.1`, `::1`, `localhost`) with no token | Protected routes open to any peer | Open only to loopback peers; non-loopback peers (e.g. via a misconfigured proxy or `uvicorn --host 0.0.0.0`) get 401 |
+| Loopback bind with no token | Protected routes open to any peer | **401 by default**; tokenless local development requires explicit `CKNEXUS_ALLOW_TOKENLESS_LOOPBACK=true` and is restricted to `development`/`test` on loopback |
 | Production | Token and integration secrets required | Unchanged (still required) |
 
 `/api/control/*` (unified control) now uses the same guard as `/api/*`.
@@ -41,7 +41,7 @@ for configuring the token because proxy header behavior varies.
 * Copying `.env.p0.example` (`replace-with-long-random-token`) or `.env.prod.example`
   (`CHANGE_ME_RANDOM`) without editing the token now fails at startup instead of running
   with a guessable token.
-* Local development on `127.0.0.1` without a token keeps working.
+* Local development on `127.0.0.1` without a token is opt-in only: set `CKNEXUS_ALLOW_TOKENLESS_LOOPBACK=true` in a private development environment. The setting is rejected for `staging`, `production`, and non-loopback binds. Leave it unset for every network-facing deployment, including same-host reverse proxies, tunnels, ingress, and port-forwarders. This removes reliance on proxy forwarding headers being preserved.
 
 ## Safe configuration example
 
@@ -49,6 +49,7 @@ for configuring the token because proxy header behavior varies.
 CKNEXUS_ENVIRONMENT=staging
 CKNEXUS_HOST=0.0.0.0              # only inside a container behind a reverse proxy
 CKNEXUS_ACCESS_TOKEN=<generate: python -c "import secrets; print(secrets.token_urlsafe(48))">
+# Do not set CKNEXUS_ALLOW_TOKENLESS_LOOPBACK in network-facing deployments.
 ```
 
 Never commit the generated value.
