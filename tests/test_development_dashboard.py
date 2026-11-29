@@ -11,6 +11,7 @@ from creator_app.config import Settings
 
 def test_development_dashboard_page_and_assets_are_served(tmp_path: Path) -> None:
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "development-dashboard.db",
         mock_ai=True,
         access_token="status-token",
@@ -53,6 +54,7 @@ def test_dashboard_does_not_embed_operational_claims() -> None:
 
 def test_human_approval_fails_closed_when_access_token_is_not_configured(tmp_path: Path) -> None:
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "approval-auth.db",
         mock_ai=True,
         access_token="",
@@ -75,6 +77,7 @@ def test_human_approval_fails_closed_when_access_token_is_not_configured(tmp_pat
 
 def test_human_approval_requires_and_accepts_configured_bearer_token(tmp_path: Path) -> None:
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "approval-token.db",
         mock_ai=True,
         access_token="test-approval-token",
@@ -113,6 +116,7 @@ def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, m
     attacker_file = tmp_path / "attacker-controlled.json"
     monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(attacker_file))
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "dev-status-api.db",
         mock_ai=True,
         access_token="status-token",
