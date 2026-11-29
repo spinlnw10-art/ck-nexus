@@ -118,6 +118,7 @@ def test_self_upgrade_plan_has_no_missing_lifecycle_gap(tmp_path: Path):
 
 def test_api_exposes_redacted_agnes_status_and_skill_manifest(tmp_path: Path):
     settings = Settings(
+        allow_tokenless_loopback=True,
         mock_ai=True,
         database_path=tmp_path / "db.sqlite",
         agnes_ledger_path=tmp_path / "agnes.jsonl",
@@ -139,6 +140,7 @@ def test_api_exposes_redacted_agnes_status_and_skill_manifest(tmp_path: Path):
 
 def test_api_upgrade_plan_contains_approval_boundary(tmp_path: Path):
     settings = Settings(
+        allow_tokenless_loopback=True,
         mock_ai=True,
         database_path=tmp_path / "db.sqlite",
         agnes_ledger_path=tmp_path / "agnes.jsonl",
@@ -176,6 +178,7 @@ def test_model_watch_is_bounded_and_never_auto_promotes(tmp_path: Path):
 
 def test_api_exposes_discovery_and_model_watch_plan(tmp_path: Path):
     settings = Settings(
+        allow_tokenless_loopback=True,
         mock_ai=True,
         database_path=tmp_path / "db.sqlite",
         agnes_ledger_path=tmp_path / "agnes.jsonl",
