@@ -11,6 +11,7 @@ from creator_app.config import Settings
 
 def make_settings(tmp_path: Path, **overrides) -> Settings:
     values = {
+        "allow_tokenless_loopback": True,
         "database_path": tmp_path / "r7.db",
         "mock_ai": True,
         "access_token": "",

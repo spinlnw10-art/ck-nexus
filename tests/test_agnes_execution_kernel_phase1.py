@@ -429,6 +429,7 @@ def test_api_exposes_execution_kernel_status(tmp_path: Path):
         mock_ai=True,
         database_path=tmp_path / "db.sqlite",
         agnes_ledger_path=tmp_path / "agnes.jsonl",
+        allow_tokenless_loopback=True,
     )
     with TestClient(create_app(settings)) as client:
         response = client.get("/api/agnes/execution/status")
