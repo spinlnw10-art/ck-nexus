@@ -127,6 +127,7 @@ def test_email_gateway_api_requires_token_and_deduplicates(tmp_path: Path):
     from creator_app.config import Settings
 
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "creator.db",
         mock_ai=True,
         email_gateway_enabled=True,
@@ -255,6 +256,7 @@ def test_metrics_and_api_audit_trace(tmp_path: Path):
     from creator_app.config import Settings
 
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "creator.db",
         mock_ai=True,
         email_gateway_enabled=True,
@@ -293,6 +295,7 @@ def test_internal_email_worker_endpoints_route_loop_scan_and_outbox(tmp_path: Pa
     from creator_app.config import Settings
 
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "creator.db",
         mock_ai=True,
         email_gateway_enabled=True,
