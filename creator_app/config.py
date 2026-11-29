@@ -57,6 +57,7 @@ class Settings:
     mock_ai: bool = False
     access_token: str = ""
     bind_host: str = "127.0.0.1"
+    allow_tokenless_loopback: bool = False
     max_prompt_chars: int = 8_000
     history_limit: int = 30
     rate_limit_per_minute: int = 10
@@ -215,6 +216,9 @@ class Settings:
             mock_ai=_as_bool(os.getenv("CKNEXUS_MOCK_AI"), default=False),
             access_token=os.getenv("CKNEXUS_ACCESS_TOKEN", ""),
             bind_host=os.getenv("CKNEXUS_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            allow_tokenless_loopback=_as_bool(
+                os.getenv("CKNEXUS_ALLOW_TOKENLESS_LOOPBACK"), default=False
+            ),
             max_prompt_chars=_as_int(
                 os.getenv("CKNEXUS_MAX_PROMPT_CHARS"),
                 default=8_000,
@@ -350,6 +354,14 @@ class Settings:
         if is_placeholder_secret(self.access_token):
             raise RuntimeError(
                 "Startup blocked: CKNEXUS_ACCESS_TOKEN is a placeholder; configure a real secret."
+            )
+        if self.allow_tokenless_loopback and (
+            self.environment not in {"development", "test"}
+            or not is_loopback_host(self.bind_host)
+        ):
+            raise RuntimeError(
+                "Startup blocked: CKNEXUS_ALLOW_TOKENLESS_LOOPBACK is permitted only "
+                "for development/test on a loopback bind."
             )
         if not is_loopback_host(self.bind_host) and not is_runtime_secret(self.access_token):
             raise RuntimeError(
