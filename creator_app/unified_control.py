@@ -265,6 +265,17 @@ def install_unified_control(app: FastAPI) -> FastAPI:
             settings,
             authorization,
             request.client.host if request.client else None,
+            forwarded_headers_present=any(
+                request.headers.get(name)
+                for name in (
+                    "forwarded",
+                    "x-forwarded-for",
+                    "x-forwarded-host",
+                    "x-forwarded-proto",
+                    "x-forwarded-port",
+                    "x-real-ip",
+                )
+            ),
         )
 
     @app.get("/control", include_in_schema=False)
