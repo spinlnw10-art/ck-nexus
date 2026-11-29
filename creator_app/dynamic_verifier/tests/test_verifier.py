@@ -95,6 +95,7 @@ def test_verifier_command_enforces_dynamic_isolation(tmp_path: Path) -> None:
     assert "--privileged" not in command
 
 
+@pytest.mark.requires_git
 def test_dynamic_verify_rechecks_static_and_uses_disposable_worktree(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -133,6 +134,7 @@ def test_dynamic_verify_rechecks_static_and_uses_disposable_worktree(
     assert (repo / "example.txt").read_text(encoding="utf-8") == "old\n"
 
 
+@pytest.mark.requires_git
 def test_validate_rejects_unpinned_verifier_image(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -152,6 +154,7 @@ def test_validate_rejects_unpinned_verifier_image(
         IsolatedDynamicVerifier._validate(request)
 
 
+@pytest.mark.requires_git
 def test_validate_rejects_digest_pinned_but_untrusted_image(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -185,6 +188,7 @@ def test_command_rejects_digest_pinned_but_untrusted_image(tmp_path: Path) -> No
         )
 
 
+@pytest.mark.requires_git
 def test_validate_rejects_unknown_profile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -205,6 +209,7 @@ def test_validate_rejects_unknown_profile(
         IsolatedDynamicVerifier._validate(request)
 
 
+@pytest.mark.requires_git
 def test_validate_rejects_patch_digest_mismatch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -224,6 +229,7 @@ def test_validate_rejects_patch_digest_mismatch(
         IsolatedDynamicVerifier._validate(request)
 
 
+@pytest.mark.requires_git
 def test_validate_refuses_root_host(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
