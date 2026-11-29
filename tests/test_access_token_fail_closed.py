@@ -206,3 +206,25 @@ def test_guard_never_accepts_placeholder_as_credential(token: str) -> None:
     with pytest.raises(HTTPException) as caught:
         enforce_access_token(settings, f"Bearer {token}", "127.0.0.1")
     assert caught.value.status_code == 503
+
+
+def test_tokenless_loopback_runtime_rejects_forwarded_proxy_request(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, environment="development", bind_host="127.0.0.1")
+    with TestClient(create_app(settings)) as client:
+        response = client.get(
+            "/api/agents",
+            headers={"X-Forwarded-For": "198.51.100.23", "X-Forwarded-Proto": "https"},
+        )
+    assert response.status_code == 401
+    assert "CKNEXUS_ACCESS_TOKEN" in response.json()["detail"]["message"]
+
+
+def test_unified_control_rejects_tokenless_forwarded_proxy_request(tmp_path: Path) -> None:
+    settings = _settings(tmp_path, environment="development", bind_host="127.0.0.1")
+    app = install_unified_control(create_app(settings))
+    with TestClient(app) as client:
+        response = client.get(
+            "/api/control/manifest",
+            headers={"Forwarded": 'for="198.51.100.23";proto=https'},
+        )
+    assert response.status_code == 401
