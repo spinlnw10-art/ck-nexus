@@ -24,7 +24,8 @@ CLAIM_KEYS = {
     "iss", "sub", "aud", "stage", "candidate_sha", "diff_sha256",
     "result", "issued_at", "expires_at", "nonce",
     "review_record_id", "reviewer_name", "reviewer_github_id",
-    "review_outcome", "review_notes_sha256",
+    "reviewer_organization", "review_outcome", "review_notes_sha256",
+    "review_form_sha256",
 }
 REVIEW_RECORD_RE = re.compile(r"^CKNEXUS-REVIEW-[A-Za-z0-9._:-]{3,100}$")
 GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
