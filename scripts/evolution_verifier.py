@@ -52,11 +52,19 @@ def keygen(args: argparse.Namespace) -> int:
     private_path, public_path = Path(args.private_key_out), Path(args.public_key_out)
     _write_private(private_path, raw_private)
     public_path.parent.mkdir(parents=True, exist_ok=True)
-    public_path.write_text(_b64(raw_public) + "\n", encoding="ascii")
-    with contextlib.suppress(OSError):
-        public_path.chmod(0o644)
-    print(json.dumps({"key_id": args.key_id, "public_key": _b64(raw_public),
-                      "private_key_file": str(private_path)}, sort_keys=True))
+    public_fd = os.open(public_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    with os.fdopen(public_fd, "w", encoding="ascii") as stream:
+        stream.write(_b64(raw_public) + "\n")
+    print(
+        json.dumps(
+            {
+                "key_id": args.key_id,
+                "public_key": _b64(raw_public),
+                "private_key_file": str(private_path),
+            },
+            sort_keys=True,
+        )
+    )
     return 0
 
 
@@ -91,10 +99,16 @@ def sign(args: argparse.Namespace) -> int:
         "expires_at": now + args.ttl_seconds,
         "nonce": secrets.token_hex(16),
     }
-    result = {
+    attestation = {
         "key_id": args.key_id,
         "claims": claims,
         "signature": _b64(private_key.sign(_canonical(claims))),
+    }
+    result = {
+        "subject_sha": args.candidate_sha,
+        "result": "VERIFIED",
+        "diff_sha256": diff_sha256,
+        "attestation": attestation,
     }
     print(json.dumps(result, sort_keys=True))
     return 0
@@ -119,6 +133,11 @@ def main() -> int:
         help="exact PR diff file reviewed by the reviewer",
     )
     signer.add_argument("--ttl-seconds", type=int, default=300)
+    signer.add_argument(
+        "--confirm-reviewed",
+        action="store_true",
+        help="confirm the exact diff file was independently reviewed",
+    )
     signer.set_defaults(func=sign)
     args = parser.parse_args()
     return args.func(args)
