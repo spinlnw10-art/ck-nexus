@@ -32,13 +32,13 @@ def _kind_for(title: str, snippet: str, query: str = "") -> ToolKind:
     text = f"{title} {snippet}".casefold()
     if "mcp" in text or "model context protocol" in text:
         return ToolKind.MCP
-    if re.search(r"\\bsdk\\b", text):
+    if re.search(r"\bsdk\b, text):
         return ToolKind.SDK
-    if re.search(r"\\bapi\\b", text):
+    if re.search(r"\bapi\b, text):
         return ToolKind.API
     if "dataset" in text or "open data" in text:
         return ToolKind.DATA_SOURCE
-    if re.search(r"\\bcli\\b", text) or "command line" in text:
+    if re.search(r"\bcli\b, text) or "command line" in text:
         return ToolKind.CLI
     return ToolKind.UNKNOWN
 
