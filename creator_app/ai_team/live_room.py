@@ -242,6 +242,8 @@ class LiveFeed:
         self._last_seq = self._events[-1].seq if self._events else 0
 
     def _prepare_private_path(self) -> None:
+        if self._path.name != "live.jsonl":
+            raise PermissionError("Live feed filename is fixed")
         parent = self._path.parent
         parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         parent_info = parent.lstat()
@@ -377,26 +379,42 @@ class LiveFeed:
             return tuple(self._events)
 
     def _write(self, event: LiveEvent) -> None:
-        # Persistence is best-effort: the in-memory feed stays usable.
+        # Open the fixed basename relative to a no-follow directory descriptor.
+        # This prevents a symlink swap between path validation and file access.
+        parent_fd: int | None = None
         try:
             self._prepare_private_path()
-            handle = os.open(
-                self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
-            )
+            parent_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            parent_flags |= getattr(os, "O_NOFOLLOW", 0)
+            parent_fd = os.open(self._path.parent, parent_flags)
+            file_flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+            file_flags |= getattr(os, "O_NOFOLLOW", 0)
+            handle = os.open("live.jsonl", file_flags, 0o600, dir_fd=parent_fd)
             with os.fdopen(handle, "a", encoding="utf-8") as stream:
+                os.fchmod(stream.fileno(), 0o600)
                 stream.write(json.dumps(event.as_dict(), ensure_ascii=False) + "\n")
-        except OSError:
+        except (OSError, TypeError, NotImplementedError):
             return
-        # The feed can carry coordination detail, so keep it owner-only.
-        with contextlib.suppress(OSError):
-            os.chmod(self._path, 0o600)
+        finally:
+            if parent_fd is not None:
+                os.close(parent_fd)
 
     def _load(self) -> list[LiveEvent]:
+        parent_fd: int | None = None
         try:
             self._prepare_private_path()
-            lines = self._path.read_text(encoding="utf-8").splitlines()
-        except OSError:
+            parent_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+            parent_flags |= getattr(os, "O_NOFOLLOW", 0)
+            parent_fd = os.open(self._path.parent, parent_flags)
+            file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            handle = os.open("live.jsonl", file_flags, dir_fd=parent_fd)
+            with os.fdopen(handle, "r", encoding="utf-8") as stream:
+                lines = stream.read().splitlines()
+        except (OSError, TypeError, NotImplementedError):
             return []
+        finally:
+            if parent_fd is not None:
+                os.close(parent_fd)
         loaded: list[LiveEvent] = []
         for line in lines[-MAX_MEMORY_EVENTS:]:
             with contextlib.suppress(TypeError, ValueError, KeyError):

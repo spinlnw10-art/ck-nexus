@@ -21,8 +21,9 @@ def test_auto_comm_room_rejects_empty_content():
 
 
 def test_auto_comm_room_rejects_secret_like_content():
+    synthetic_token = "Bearer " + ("a" * 32)
     result = mcp_server.cknexus_auto_comm_room(
-        content="use Bearer abcdefghijklmnopqrstuvwxyz123456"
+        content=f"use {synthetic_token}"
     )
     assert result["ok"] is False
     assert result["error_code"] == "SENSITIVE_CONTENT"
@@ -113,14 +114,14 @@ def test_auto_comm_room_status_rejects_empty_room_id():
 
 
 def test_auto_comm_room_redacts_secret_like_response_content():
-    redacted = mcp_server._auto_comm_redact(
-        "leak Bearer abcdefghijklmnopqrstuvwxyz123456 now"
-    )
+    synthetic_token = "Bearer " + ("a" * 32)
+    redacted = mcp_server._auto_comm_redact(f"leak {synthetic_token} now")
     assert "[REDACTED]" in redacted
-    assert "Bearer abcdefghijklmnopqrstuvwxyz123456" not in redacted
+    assert synthetic_token not in redacted
 
 
 def test_auto_comm_persist_redacts_before_writing():
+    synthetic_token = "Bearer " + ("a" * 32)
     saved: list[AgentMessage] = []
 
     class _Store:
@@ -136,12 +137,12 @@ def test_auto_comm_persist_redacts_before_writing():
             sender="engineer",
             recipient="gpt_commander",
             kind="response",
-            content="leak Bearer abcdefghijklmnopqrstuvwxyz123456 now",
+            content=f"leak {synthetic_token} now",
             hop_count=1,
         )
     )
     assert len(saved) == 1
-    assert "Bearer abcdefghijklmnopqrstuvwxyz123456" not in saved[0].content
+    assert synthetic_token not in saved[0].content
     assert "[REDACTED]" in saved[0].content
 
 
