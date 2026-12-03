@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import hashlib
 import json
 import os
 import re
-import hashlib
 import secrets
-import sys
 import time
 from pathlib import Path
 
@@ -53,10 +53,8 @@ def keygen(args: argparse.Namespace) -> int:
     _write_private(private_path, raw_private)
     public_path.parent.mkdir(parents=True, exist_ok=True)
     public_path.write_text(_b64(raw_public) + "\n", encoding="ascii")
-    try:
+    with contextlib.suppress(OSError):
         public_path.chmod(0o644)
-    except OSError:
-        pass
     print(json.dumps({"key_id": args.key_id, "public_key": _b64(raw_public),
                       "private_key_file": str(private_path)}, sort_keys=True))
     return 0
@@ -115,7 +113,11 @@ def main() -> int:
     signer.add_argument("--private-key-file", required=True)
     signer.add_argument("--run-id", required=True)
     signer.add_argument("--candidate-sha", required=True)
-    signer.add_argument("--diff-file", required=True, help="exact PR diff file reviewed by the reviewer")
+    signer.add_argument(
+        "--diff-file",
+        required=True,
+        help="exact PR diff file reviewed by the reviewer",
+    )
     signer.add_argument("--ttl-seconds", type=int, default=300)
     signer.set_defaults(func=sign)
     args = parser.parse_args()
