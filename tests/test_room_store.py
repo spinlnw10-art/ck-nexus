@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import tempfile
 
+import pytest
+
 from creator_app.ai_team.auto_response import AgentMessage
 from creator_app.ai_team.room_store import SqliteRoomStore, reset_room_store_for_tests
 
@@ -50,6 +52,22 @@ def test_sqlite_room_store_empty_room_returns_empty():
         db = os.path.join(tmp, "rooms.sqlite3")
         store = SqliteRoomStore(db)
         assert store.history("no-such-room") == ()
+
+
+def test_sqlite_room_store_rejects_path_outside_configured_root(monkeypatch, tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setenv("CKNEXUS_ROOM_DB_ROOT", str(root))
+    with pytest.raises(ValueError, match="Database path must be within"):
+        SqliteRoomStore(tmp_path / "other" / "rooms.sqlite3")
+
+
+def test_sqlite_room_store_accepts_path_inside_configured_root(monkeypatch, tmp_path):
+    root = tmp_path / "root"
+    monkeypatch.setenv("CKNEXUS_ROOM_DB_ROOT", str(root))
+    store = SqliteRoomStore(root / "rooms.sqlite3")
+    store.append(_make_message("room-root"))
+    assert set(store.list_rooms()) == {"room-root"}
 
 
 def test_reset_room_store_for_tests_replaces_singleton():
