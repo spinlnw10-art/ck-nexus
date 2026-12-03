@@ -58,7 +58,9 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 RUN_ID_RE = re.compile(r"^evo-[0-9a-f]{32}$")
-REQUIRED_GITHUB_CHECKS = frozenset({"test", "preflight", "attack-regression", "Block deleted files"})
+REQUIRED_GITHUB_CHECKS = frozenset(
+    {"test", "preflight", "attack-regression", "Block deleted files"}
+)
 
 
 class EvolutionError(ValueError):
