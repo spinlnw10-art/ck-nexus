@@ -110,3 +110,86 @@ def test_queue_adapter_rejects_unknown_node() -> None:
         assert "unknown task node" in str(exc)
     else:
         raise AssertionError("unknown node must be rejected")
+
+
+def test_dispatch_routes_failed_verification_through_bounded_repair() -> None:
+    graph = ControlPlaneOrchestrator().plan("repair and re-verify")
+    calls = {"implementation": 0, "verification": 0, "security": 0}
+
+    def implementation(_node):
+        calls["implementation"] += 1
+        return {"status": "completed", "ok": True}
+
+    def verification(_node):
+        calls["verification"] += 1
+        if calls["verification"] == 1:
+            return {"status": "failed", "error": "regression detected"}
+        return {"status": "completed", "ok": True}
+
+    def security(_node):
+        calls["security"] += 1
+        return {"status": "completed", "ok": True}
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"status": "completed"},
+                "implementation": implementation,
+                "verification": verification,
+                "security": security,
+            },
+            max_repair_cycles=2,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert calls == {"implementation": 2, "verification": 2, "security": 2}
+
+
+def test_dispatch_retries_failed_implementation_before_unblocking_checks() -> None:
+    graph = ControlPlaneOrchestrator().plan("recover failed implementation")
+    implementation_calls = 0
+
+    def implementation(_node):
+        nonlocal implementation_calls
+        implementation_calls += 1
+        if implementation_calls == 1:
+            return {"status": "failed", "error": "implementation incomplete"}
+        return {"status": "completed"}
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"status": "completed"},
+                "implementation": implementation,
+                "verification": lambda _node: {"status": "completed"},
+                "security": lambda _node: {"status": "completed"},
+            },
+            max_repair_cycles=1,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert implementation_calls == 2
+
+
+def test_dispatch_does_not_report_failed_status_as_completed() -> None:
+    graph = ControlPlaneOrchestrator().plan("do not trust transport success")
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"status": "completed"},
+                "implementation": lambda _node: {"status": "completed"},
+                "verification": lambda _node: {"status": "error", "message": "check failed"},
+                "security": lambda _node: {"status": "completed"},
+            },
+            max_repair_cycles=0,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.FAILED
+    assert result.results["task-03-verification"]["state"] == "failed"
+    assert result.results["task-03-verification"]["error"] == "check failed"
