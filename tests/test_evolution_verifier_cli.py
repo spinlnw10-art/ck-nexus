@@ -94,6 +94,8 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
         "Independent Reviewer",
         "--reviewer-github-id",
         "reviewer-test",
+        "--reviewer-organization",
+        "Independent Review Group",
         "--review-outcome",
         "APPROVED",
         "--review-notes-file",
@@ -120,6 +122,7 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     assert evidence["attestation"]["claims"]["diff_sha256"] == evidence["diff_sha256"]
     assert evidence["attestation"]["claims"]["reviewer_name"] == "Independent Reviewer"
     assert evidence["attestation"]["claims"]["reviewer_github_id"] == "reviewer-test"
+    assert evidence["attestation"]["claims"]["reviewer_organization"] == "Independent Review Group"
     assert evidence["attestation"]["claims"]["review_outcome"] == "APPROVED"
     assert evidence["attestation"]["claims"]["review_record_id"] == "CKNEXUS-REVIEW-TEST-001"
     expected_notes_digest = hashlib.sha256(notes_path.read_bytes()).hexdigest()
@@ -167,6 +170,8 @@ def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
             "Independent Reviewer",
             "--reviewer-github-id",
             "reviewer-test",
+            "--reviewer-organization",
+            "Independent Review Group",
             "--review-outcome",
             "APPROVED",
             "--review-notes-file",
