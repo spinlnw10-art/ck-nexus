@@ -124,10 +124,10 @@ class IndependentVerifierRegistry:
         ):
             raise VerifierAttestationError("verifier_claims_binding_mismatch")
         created_by = {
-            creator_identity.get("agent_id", ""),
-            creator_identity.get("service_id", ""),
+            creator_identity.get("agent_id", "").casefold(),
+            creator_identity.get("service_id", "").casefold(),
         }
-        if key_id in created_by:
+        if key_id.casefold() in created_by:
             raise VerifierAttestationError("independent_verifier_must_be_distinct")
         issued_at, expires_at = claims.get("issued_at"), claims.get("expires_at")
         current = int(time.time()) if now is None else int(now)
