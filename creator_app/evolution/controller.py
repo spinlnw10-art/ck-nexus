@@ -18,6 +18,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+from creator_app.council_authority.identity import IdentityError, IdentityVerifier
+from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
 from uuid import uuid4
 
 DB_PATH = Path(__file__).resolve().parents[2] / "evidence" / "evolution" / "evolution.sqlite3"
@@ -45,8 +50,8 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "TEST": ("commands", "exit_codes", "regression_result"),
     "SECURITY": ("secret_scan", "dependency_scan", "static_analysis"),
     "GITHUB_CANDIDATE": ("pr_url", "head_sha", "candidate_branch", "base_branch", "draft"),
-    "PULL_REQUEST": ("head_sha", "required_checks"),
-    "VERIFY": ("reviewer", "diff_sha256", "result"),
+    "PULL_REQUEST": ("head_sha", "required_checks", "diff_sha256"),
+    "VERIFY": ("diff_sha256", "attestation", "result"),
     "RELEASE": ("release_subject_sha", "owner_approval", "q10_q16"),
 }
 
