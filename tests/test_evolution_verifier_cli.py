@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
 from creator_app.evolution.verifier import IndependentVerifierRegistry
 
 
@@ -62,7 +64,7 @@ def test_keygen_creates_protected_private_key_and_refuses_overwrite(tmp_path):
         text=True,
     )
     assert result.returncode != 0
-    assert "FileExistsError" not in result.stderr
+    assert "Traceback" not in result.stderr
 
 
 def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_path):
@@ -101,11 +103,6 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     assert evidence["diff_sha256"] == hashlib.sha256(diff_bytes).hexdigest()
     assert evidence["attestation"]["claims"]["diff_sha256"] == evidence["diff_sha256"]
     raw_public = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
-    registry = IndependentVerifierRegistry.from_mapping if hasattr(
-        IndependentVerifierRegistry, "from_mapping"
-    ) else None
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
     verified = IndependentVerifierRegistry(
         {"reviewer-test": Ed25519PublicKey.from_public_bytes(raw_public)}
     ).verify(
