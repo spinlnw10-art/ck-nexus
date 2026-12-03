@@ -26,8 +26,8 @@ class N8NIntelligenceStore:
                     execution_id TEXT NOT NULL,
                     event_json TEXT NOT NULL,
                     repeat_count INTEGER NOT NULL DEFAULT 1,
-                    first_seen REAL NOT NULL DEFAULT (unixepoch('now')),
-                    last_seen REAL NOT NULL DEFAULT (unixepoch('now'))
+                    first_seen REAL NOT NULL DEFAULT (strftime('%s','now')),
+                    last_seen REAL NOT NULL DEFAULT (strftime('%s','now'))
                 );
                 CREATE TABLE IF NOT EXISTS n8n_checkpoint (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -60,7 +60,8 @@ class N8NIntelligenceStore:
                 return True, 1
             count = int(row["repeat_count"]) + 1
             connection.execute(
-                "UPDATE n8n_events SET repeat_count=?, last_seen=unixepoch('now') WHERE event_id=?",
+                "UPDATE n8n_events SET repeat_count=?, "
+                "last_seen=strftime('%s','now') WHERE event_id=?",
                 (count, event.event_id),
             )
             connection.commit()
