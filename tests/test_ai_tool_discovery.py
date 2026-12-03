@@ -66,7 +66,10 @@ def test_tool_discovery_records_provider_failure_without_promoting():
 
 def test_candidate_kind_uses_metadata_and_matches_abbreviations_as_tokens():
     assert _kind_for("Weather API", "Forecast service", "MCP tools") is ToolKind.API
-    assert _kind_for("Capital markets dataset", "Financial records", "financial datasets") is ToolKind.DATA_SOURCE
+    assert (
+        _kind_for("Capital markets dataset", "Financial records", "financial datasets")
+        is ToolKind.DATA_SOURCE
+    )
     assert _kind_for("Capital markets dataset", "Financial records") is ToolKind.DATA_SOURCE
     assert _kind_for("Weather service", "Forecasts", "MCP server") is ToolKind.UNKNOWN
     assert _kind_for("API", "Public endpoint") is ToolKind.API
