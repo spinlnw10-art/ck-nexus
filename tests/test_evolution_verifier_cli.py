@@ -72,6 +72,8 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     diff_path = tmp_path / "reviewed.diff"
     diff_bytes = b"diff --git a/example.py b/example.py\n+safe change\n"
     diff_path.write_bytes(diff_bytes)
+    notes_path = tmp_path / "review-notes.txt"
+    notes_path.write_text("Reviewed exact diff; no blocking findings.", encoding="utf-8")
     base = [
         sys.executable,
         str(SIGNER),
@@ -84,6 +86,16 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
         "evo-" + "1" * 32,
         "--candidate-sha",
         "b" * 40,
+        "--review-record-id",
+        "CKNEXUS-REVIEW-TEST-001",
+        "--reviewer-name",
+        "Independent Reviewer",
+        "--reviewer-github-id",
+        "reviewer-test",
+        "--review-outcome",
+        "APPROVED",
+        "--review-notes-file",
+        str(notes_path),
         "--diff-file",
         str(diff_path),
     ]
@@ -102,6 +114,11 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     assert evidence["result"] == "VERIFIED"
     assert evidence["diff_sha256"] == hashlib.sha256(diff_bytes).hexdigest()
     assert evidence["attestation"]["claims"]["diff_sha256"] == evidence["diff_sha256"]
+    assert evidence["attestation"]["claims"]["reviewer_name"] == "Independent Reviewer"
+    assert evidence["attestation"]["claims"]["reviewer_github_id"] == "reviewer-test"
+    assert evidence["attestation"]["claims"]["review_outcome"] == "APPROVED"
+    assert evidence["attestation"]["claims"]["review_record_id"] == "CKNEXUS-REVIEW-TEST-001"
+    assert evidence["attestation"]["claims"]["review_notes_sha256"] == hashlib.sha256(notes_path.read_bytes()).hexdigest()
     raw_public = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
     verified = IndependentVerifierRegistry(
         {"reviewer-test": Ed25519PublicKey.from_public_bytes(raw_public)}
@@ -120,6 +137,8 @@ def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
     private_path.chmod(0o644)
     diff_path = tmp_path / "reviewed.diff"
     diff_path.write_text("reviewed", encoding="utf-8")
+    notes_path = tmp_path / "review-notes.txt"
+    notes_path.write_text("reviewed", encoding="utf-8")
     result = subprocess.run(
         [
             sys.executable,
@@ -133,6 +152,16 @@ def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
             "evo-" + "1" * 32,
             "--candidate-sha",
             "b" * 40,
+            "--review-record-id",
+            "CKNEXUS-REVIEW-TEST-001",
+            "--reviewer-name",
+            "Independent Reviewer",
+            "--reviewer-github-id",
+            "reviewer-test",
+            "--review-outcome",
+            "APPROVED",
+            "--review-notes-file",
+            str(notes_path),
             "--diff-file",
             str(diff_path),
             "--confirm-reviewed",
