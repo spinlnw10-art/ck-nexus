@@ -160,7 +160,7 @@ def test_auto_comm_room_survives_unavailable_room_store(monkeypatch):
 
 def test_auto_comm_room_analyze_detects_conflict_and_consensus():
     room = mcp_server.cknexus_auto_comm_room(
-        content="this is risky and unsafe", participants=["engineer", "guardian"]
+        content="this is a risk and unsafe", participants=["engineer", "guardian"]
     )
     analysis = mcp_server.cknexus_auto_comm_room_analyze(room["room_id"])
     assert analysis["ok"] is True
@@ -210,7 +210,7 @@ def test_auto_comm_room_summary_empty_room():
 
 def test_auto_comm_room_summary_detects_conflict_signals():
     room = mcp_server.cknexus_auto_comm_room(
-        content="this is risky and unsafe", participants=["engineer", "guardian"]
+        content="this is a risk and unsafe", participants=["engineer", "guardian"]
     )
     summary = mcp_server.cknexus_auto_comm_room_summary(room["room_id"])
     assert summary["ok"] is True
@@ -218,3 +218,60 @@ def test_auto_comm_room_summary_detects_conflict_signals():
     assert "risk" in summary["conflict_signals"]
     assert summary["consensus"] is False
     assert summary["production_status"] == "NO-GO"
+
+def test_auto_comm_conflict_detection_uses_word_boundaries():
+    conflict, signals = mcp_server._auto_comm_detect_conflicts(
+        ["The overview is brisk, the failure mode is handled, and the system is riskless."]
+    )
+    assert conflict is False
+    assert signals == []
+
+    conflict, signals = mcp_server._auto_comm_detect_conflicts(
+        ["There is a RISK here; the operation is not    safe."]
+    )
+    assert conflict is True
+    assert signals == ["risk", "not safe"]
+
+
+def test_auto_comm_consensus_requires_two_distinct_successful_responders():
+    def message(sender: str, kind: str = "response") -> AgentMessage:
+        return AgentMessage(
+            message_id=f"msg-{sender}-{kind}",
+            conversation_id="room-consensus-minimum",
+            correlation_id="corr-consensus-minimum",
+            sender=sender,
+            recipient="gpt_commander",
+            kind=kind,
+            content="proposal accepted",
+            hop_count=1,
+        )
+
+    consensus, participants = mcp_server._auto_comm_consensus(
+        [message("engineer"), message("engineer")]
+    )
+    assert consensus is False
+    assert participants == ["engineer"]
+
+    consensus, participants = mcp_server._auto_comm_consensus(
+        [message("engineer"), message("guardian", kind="error")]
+    )
+    assert consensus is False
+    assert participants == ["engineer"]
+
+    consensus, participants = mcp_server._auto_comm_consensus(
+        [message("engineer"), message("guardian")]
+    )
+    assert consensus is True
+    assert participants == ["engineer", "guardian"]
+
+
+def test_auto_comm_room_single_responder_is_not_consensus():
+    room = mcp_server.cknexus_auto_comm_room(
+        content="briefly state your role", participants=["engineer"]
+    )
+    analysis = mcp_server.cknexus_auto_comm_room_analyze(room["room_id"])
+    assert analysis["ok"] is True
+    assert analysis["successful_response_count"] == 1
+    assert analysis["consensus_participant_count"] == 1
+    assert analysis["consensus_participants"] == ["engineer"]
+    assert analysis["consensus"] is False

@@ -1496,13 +1496,40 @@ CONFLICT_KEYWORDS = (
 )
 
 
+def _auto_comm_conflict_pattern(keyword: str) -> re.Pattern[str]:
+    phrase = r"\s+".join(re.escape(part) for part in keyword.split())
+    return re.compile(rf"(?<!\w){phrase}(?!\w)", re.IGNORECASE)
+
+
+_AUTO_COMM_CONFLICT_PATTERNS = tuple(
+    (keyword, _auto_comm_conflict_pattern(keyword)) for keyword in CONFLICT_KEYWORDS
+)
+
+
 def _auto_comm_detect_conflicts(texts: list[str]) -> tuple[bool, list[str]]:
-    lowered = [t.lower() for t in texts]
-    signals: list[str] = []
-    for keyword in CONFLICT_KEYWORDS:
-        if any(keyword in text for text in lowered):
-            signals.append(keyword)
+    """Detect conflict terms as whole words/phrases, not arbitrary substrings."""
+    signals = [
+        keyword
+        for keyword, pattern in _AUTO_COMM_CONFLICT_PATTERNS
+        if any(pattern.search(text) for text in texts if isinstance(text, str))
+    ]
     return bool(signals), signals
+
+
+def _auto_comm_consensus(
+    response_messages: list[Any],
+) -> tuple[bool, list[str]]:
+    """Require successful responses from at least two distinct participants."""
+    participants = sorted(
+        {
+            message.sender.strip()
+            for message in response_messages
+            if message.kind == "response"
+            and isinstance(message.sender, str)
+            and message.sender.strip()
+        }
+    )
+    return len(participants) >= 2, participants
 
 
 @mcp.tool()
@@ -1519,16 +1546,23 @@ def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
         get_system().team.message_bus,
         _auto_comm_external_bus(),
     )
-    response_contents = [m.content for m in history if m.kind in {"response", "error"}]
+    response_messages = [m for m in history if m.kind in {"response", "error"}]
+    successful_responses = [m for m in history if m.kind == "response"]
+    response_contents = [m.content for m in successful_responses]
     conflict_detected, signals = _auto_comm_detect_conflicts(response_contents)
-    consensus = (not conflict_detected) and len(response_contents) > 0
+    consensus, consensus_participants = _auto_comm_consensus(successful_responses)
+    consensus = consensus and not conflict_detected
 
     return {
         "ok": True,
         "room_id": room_id,
         "message_count": len(history),
-        "response_count": len(response_contents),
+        "response_count": len(response_messages),
+        "successful_response_count": len(successful_responses),
+        "error_count": len(response_messages) - len(successful_responses),
         "participants": sorted({m.sender for m in history if m.sender}),
+        "consensus_participants": consensus_participants,
+        "consensus_participant_count": len(consensus_participants),
         "conflict_detected": conflict_detected,
         "conflict_signals": signals,
         "consensus": consensus,
@@ -1548,7 +1582,10 @@ def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
     summary = (
         f"Room {analysis['room_id']}: {analysis['message_count']} messages from "
         f"{len(analysis['participants'])} participants; "
-        f"{analysis['response_count']} responses; "
+        f"{analysis['response_count']} responses "
+        f"({analysis['successful_response_count']} successful, "
+        f"{analysis['error_count']} errors); "
+        f"{analysis['consensus_participant_count']} independent responders; "
         f"conflict={analysis['conflict_detected']}; "
         f"consensus={analysis['consensus']}."
     )

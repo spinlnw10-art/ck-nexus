@@ -168,6 +168,13 @@ Every response includes:
 9. Integration: admitted external agent included only if adapter live
 10. Evidence: work_log + (optional) TaskStore record
 
+## 10.1 Conflict analysis and consensus semantics
+
+- Conflict keywords are matched case-insensitively as complete words, not arbitrary substrings. Multi-word signals accept one or more whitespace characters between words. For example, `risk` does not match `risky` or `riskless`, and `fail` does not match `failure`.
+- Consensus requires successful `response` messages from at least two distinct participant IDs and no detected conflict signal.
+- Repeated responses from one participant do not satisfy the two-participant minimum. `error` messages are counted separately and never qualify as successful consensus responses.
+- Analysis remains heuristic and read-only. A consensus result is not release evidence and does not authorize external mutation; production status remains `NO-GO`.
+
 ## 11. Out of scope / Blockers
 
 - **Scheduled/auto-triggered rooms**: out of scope (on-demand tool call only) to avoid runaway loops.
@@ -179,10 +186,11 @@ Every response includes:
 
 ## 12. Next steps (await authorization)
 
-- [ ] Phase 1: Review this design doc — **done (this file)**
+- [x] Phase 1: Review this design doc — **done**
 - [x] Phase 2: Implement MCP tools (gated) — **done** (cknexus_auto_comm_room, cknexus_auto_comm_room_status)
-- [ ] Phase 3: Tests + evidence — **await authorization**
-- [ ] Phase 4: (optional) durable room persistence + scheduled triggers — **out of scope for minimal**
+- [x] Phase 3: Tests + evidence — **verified locally** (word-boundary and two-distinct-responder regressions; full suite 1028 passed, 2 skipped)
+- [x] Phase 4a: Durable room persistence — **implemented** (SqliteRoomStore; best-effort, root-confined)
+- [ ] Phase 4b: Scheduled/auto-triggered rooms — **intentionally out of scope** to prevent runaway loops
 
 ## References
 
