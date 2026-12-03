@@ -74,6 +74,8 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     diff_path.write_bytes(diff_bytes)
     notes_path = tmp_path / "review-notes.txt"
     notes_path.write_text("Reviewed exact diff; no blocking findings.", encoding="utf-8")
+    form_path = tmp_path / "completed-review.md"
+    form_path.write_text("Completed APPROVED review form.", encoding="utf-8")
     base = [
         sys.executable,
         str(SIGNER),
@@ -96,6 +98,8 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
         "APPROVED",
         "--review-notes-file",
         str(notes_path),
+        "--review-form-file",
+        str(form_path),
         "--diff-file",
         str(diff_path),
     ]
@@ -120,6 +124,8 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     assert evidence["attestation"]["claims"]["review_record_id"] == "CKNEXUS-REVIEW-TEST-001"
     expected_notes_digest = hashlib.sha256(notes_path.read_bytes()).hexdigest()
     assert evidence["attestation"]["claims"]["review_notes_sha256"] == expected_notes_digest
+    expected_form_digest = hashlib.sha256(form_path.read_bytes()).hexdigest()
+    assert evidence["attestation"]["claims"]["review_form_sha256"] == expected_form_digest
     raw_public = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
     verified = IndependentVerifierRegistry(
         {"reviewer-test": Ed25519PublicKey.from_public_bytes(raw_public)}
@@ -140,6 +146,8 @@ def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
     diff_path.write_text("reviewed", encoding="utf-8")
     notes_path = tmp_path / "review-notes.txt"
     notes_path.write_text("reviewed", encoding="utf-8")
+    form_path = tmp_path / "completed-review.md"
+    form_path.write_text("Completed review form.", encoding="utf-8")
     result = subprocess.run(
         [
             sys.executable,
@@ -163,6 +171,8 @@ def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
             "APPROVED",
             "--review-notes-file",
             str(notes_path),
+            "--review-form-file",
+            str(form_path),
             "--diff-file",
             str(diff_path),
             "--confirm-reviewed",
@@ -182,6 +192,8 @@ def test_signer_rejects_nonapproved_outcome_and_unbound_github_login(tmp_path):
     diff_path.write_text("reviewed exact candidate diff", encoding="utf-8")
     notes_path = tmp_path / "review-notes.txt"
     notes_path.write_text("review findings", encoding="utf-8")
+    form_path = tmp_path / "completed-review.md"
+    form_path.write_text("Completed review form.", encoding="utf-8")
     common = [
         sys.executable,
         str(SIGNER),
@@ -200,6 +212,8 @@ def test_signer_rejects_nonapproved_outcome_and_unbound_github_login(tmp_path):
         "Independent Reviewer",
         "--review-notes-file",
         str(notes_path),
+        "--review-form-file",
+        str(form_path),
         "--diff-file",
         str(diff_path),
         "--confirm-reviewed",
