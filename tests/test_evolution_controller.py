@@ -120,7 +120,10 @@ def test_pipeline_rejects_failed_test_and_security_gates(tmp_path, monkeypatch):
     bad = evidence("PULL_REQUEST", required_checks=[{"name": "unrelated", "conclusion": "success"}])
     with pytest.raises(EvolutionError, match="required_github_checks"):
         controller._validate_stage_payload("PULL_REQUEST", bad)
-    bad = evidence("PULL_REQUEST", required_checks=evidence("PULL_REQUEST")["required_checks"] + [{"name": "test", "conclusion": "failure"}])
+    failed_checks = evidence("PULL_REQUEST")["required_checks"] + [
+        {"name": "test", "conclusion": "failure"}
+    ]
+    bad = evidence("PULL_REQUEST", required_checks=failed_checks)
     with pytest.raises(EvolutionError, match="required_github_checks"):
         controller._validate_stage_payload("PULL_REQUEST", bad)
     with pytest.raises(EvolutionError, match="independent_verifier_authentication_unavailable"):
