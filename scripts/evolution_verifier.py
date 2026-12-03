@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -31,10 +32,9 @@ def _canonical(value: dict) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def _openssl(*args: str, input_bytes: bytes | None = None) -> bytes:
+def _openssl(*args: str) -> bytes:
     result = subprocess.run(
         ["openssl", *args],
-        input=input_bytes,
         capture_output=True,
         check=False,
     )
@@ -113,14 +113,18 @@ def sign(args: argparse.Namespace) -> int:
         "expires_at": now + args.ttl_seconds,
         "nonce": secrets.token_hex(16),
     }
-    signature = _openssl(
-        "pkeyutl",
-        "-sign",
-        "-rawin",
-        "-inkey",
-        str(private_path),
-        input_bytes=_canonical(claims),
-    )
+    with tempfile.NamedTemporaryFile() as signed_input:
+        signed_input.write(_canonical(claims))
+        signed_input.flush()
+        signature = _openssl(
+            "pkeyutl",
+            "-sign",
+            "-rawin",
+            "-inkey",
+            str(private_path),
+            "-in",
+            signed_input.name,
+        )
     evidence = {
         "subject_sha": args.candidate_sha,
         "result": "VERIFIED",
