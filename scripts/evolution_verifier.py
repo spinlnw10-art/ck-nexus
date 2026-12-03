@@ -1,7 +1,8 @@
-"""Create Ed25519 attestations on the independent reviewer's machine.
+"""Create Ed25519 attestations on an independent reviewer device.
 
-The private key is never read by CK-NEXUS. Keep it outside the repository and
-protect it with filesystem permissions appropriate to the reviewer account.
+This utility uses the OpenSSL command-line tool and Python's standard library,
+so the reviewer does not need the CK-NEXUS runtime or its Python dependencies.
+The private key is never read by the CK-NEXUS host.
 """
 from __future__ import annotations
 
@@ -12,13 +13,14 @@ import json
 import os
 import re
 import secrets
+import subprocess
 import time
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from creator_app.evolution.verifier import ATTESTATION_ISSUER, KEY_ID_RE
+ATTESTATION_ISSUER = "ck-nexus-evolution-verifier"
+KEY_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}$")
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 
 def _b64(raw: bytes) -> str:
@@ -29,31 +31,44 @@ def _canonical(value: dict) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def _write_private(path: Path, raw: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as stream:
-        stream.write(_b64(raw).encode("ascii") + b"\n")
+def _openssl(*args: str, input_bytes: bytes | None = None) -> bytes:
+    result = subprocess.run(
+        ["openssl", *args],
+        input=input_bytes,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RuntimeError("OpenSSL operation failed")
+    return result.stdout
 
 
 def keygen(args: argparse.Namespace) -> int:
     if not KEY_ID_RE.fullmatch(args.key_id):
         raise SystemExit("invalid key id")
-    private_key = Ed25519PrivateKey.generate()
-    raw_private = private_key.private_bytes(
-        serialization.Encoding.Raw,
-        serialization.PrivateFormat.Raw,
-        serialization.NoEncryption(),
-    )
-    raw_public = private_key.public_key().public_bytes(
-        serialization.Encoding.Raw, serialization.PublicFormat.Raw
-    )
     private_path, public_path = Path(args.private_key_out), Path(args.public_key_out)
-    _write_private(private_path, raw_private)
-    public_path.parent.mkdir(parents=True, exist_ok=True)
-    public_fd = os.open(public_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-    with os.fdopen(public_fd, "w", encoding="ascii") as stream:
-        stream.write(_b64(raw_public) + "\n")
+    private_path.parent.mkdir(parents=True, exist_ok=True)
+    private_fd = os.open(private_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(private_fd)
+    try:
+        _openssl("genpkey", "-algorithm", "ED25519", "-out", str(private_path))
+        private_path.chmod(0o600)
+        public_der = _openssl(
+            "pkey", "-in", str(private_path), "-pubout", "-outform", "DER"
+        )
+        if (
+            len(public_der) != len(ED25519_SPKI_PREFIX) + 32
+            or not public_der.startswith(ED25519_SPKI_PREFIX)
+        ):
+            raise RuntimeError("OpenSSL returned an unexpected Ed25519 public key")
+        raw_public = public_der[len(ED25519_SPKI_PREFIX) :]
+        public_path.parent.mkdir(parents=True, exist_ok=True)
+        public_fd = os.open(public_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        with os.fdopen(public_fd, "w", encoding="ascii") as stream:
+            stream.write(_b64(raw_public) + "\n")
+    except Exception:
+        private_path.unlink(missing_ok=True)
+        raise
     print(
         json.dumps(
             {
@@ -68,28 +83,23 @@ def keygen(args: argparse.Namespace) -> int:
 
 
 def sign(args: argparse.Namespace) -> int:
+    if not args.confirm_reviewed:
+        raise SystemExit("explicit --confirm-reviewed acknowledgement is required")
     if not KEY_ID_RE.fullmatch(args.key_id):
         raise SystemExit("invalid key id")
     if not re.fullmatch(r"evo-[0-9a-f]{32}", args.run_id):
         raise SystemExit("invalid run id")
     if not re.fullmatch(r"[0-9a-f]{40}", args.candidate_sha):
         raise SystemExit("invalid candidate SHA")
-    if not args.confirm_reviewed:
-        raise SystemExit("explicit --confirm-reviewed acknowledgement is required")
+    if not 60 <= args.ttl_seconds <= 900:
+        raise SystemExit("TTL must be between 60 and 900 seconds")
     diff_path = Path(args.diff_file)
     if not diff_path.is_file() or diff_path.stat().st_size > 25 * 1024 * 1024:
         raise SystemExit("reviewed diff file is missing or exceeds 25 MiB")
     diff_sha256 = hashlib.sha256(diff_path.read_bytes()).hexdigest()
-    if not 60 <= args.ttl_seconds <= 900:
-        raise SystemExit("TTL must be between 60 and 900 seconds")
     private_path = Path(args.private_key_file)
     if private_path.stat().st_mode & 0o077:
         raise SystemExit("private key file permissions must be 0600")
-    encoded = private_path.read_text(encoding="ascii").strip()
-    raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
-    if len(raw) != 32 or _b64(raw) != encoded:
-        raise SystemExit("invalid Ed25519 private key file")
-    private_key = Ed25519PrivateKey.from_private_bytes(raw)
     now = int(time.time())
     claims = {
         "iss": ATTESTATION_ISSUER,
@@ -103,18 +113,25 @@ def sign(args: argparse.Namespace) -> int:
         "expires_at": now + args.ttl_seconds,
         "nonce": secrets.token_hex(16),
     }
-    attestation = {
-        "key_id": args.key_id,
-        "claims": claims,
-        "signature": _b64(private_key.sign(_canonical(claims))),
-    }
-    result = {
+    signature = _openssl(
+        "pkeyutl",
+        "-sign",
+        "-rawin",
+        "-inkey",
+        str(private_path),
+        input_bytes=_canonical(claims),
+    )
+    evidence = {
         "subject_sha": args.candidate_sha,
         "result": "VERIFIED",
         "diff_sha256": diff_sha256,
-        "attestation": attestation,
+        "attestation": {
+            "key_id": args.key_id,
+            "claims": claims,
+            "signature": _b64(signature),
+        },
     }
-    print(json.dumps(result, sort_keys=True))
+    print(json.dumps(evidence, sort_keys=True))
     return 0
 
 
@@ -146,8 +163,8 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return args.func(args)
-    except (OSError, ValueError, TypeError):
-        parser.exit(2, "evolution_verifier: key or attestation operation failed\\n")
+    except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
+        parser.exit(2, "evolution_verifier: key or attestation operation failed\n")
 
 
 if __name__ == "__main__":
