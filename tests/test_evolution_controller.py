@@ -79,6 +79,7 @@ def evidence(stage, **overrides):
             {"name": "test", "conclusion": "success", "head_sha": CANDIDATE},
             {"name": "preflight", "conclusion": "success", "head_sha": CANDIDATE},
             {"name": "attack-regression", "conclusion": "success", "head_sha": CANDIDATE},
+            {"name": "Block deleted files", "conclusion": "success", "head_sha": CANDIDATE},
         ],
         "pr_url": "https://github.com/example/repo/pull/1",
         "candidate_branch": "feature/evolution-test",
@@ -319,6 +320,19 @@ def test_verify_rejects_creator_as_reviewer_and_wrong_candidate_or_diff(
         controller.record_evidence(
             run["run_id"], "VERIFY", _verify_payload(wrong_diff)
         )
+
+
+def test_pull_request_requires_active_ruleset_block_deleted_files(
+    tmp_path, monkeypatch
+):
+    controller = make_controller(tmp_path, monkeypatch)
+    payload = evidence("PULL_REQUEST")
+    payload["required_checks"] = [
+        item for item in payload["required_checks"]
+        if item["name"] != "Block deleted files"
+    ]
+    with pytest.raises(EvolutionError, match="required_github_checks_not_all_success"):
+        controller._validate_stage_payload("PULL_REQUEST", payload)
 
 
 def test_verify_rejects_expired_and_replayed_attestations(tmp_path, monkeypatch):
