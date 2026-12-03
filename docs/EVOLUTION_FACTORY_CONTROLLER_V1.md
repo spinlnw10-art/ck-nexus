@@ -1,6 +1,6 @@
 # CK-NEXUS Evolution Factory Controller V1
 
-Status: DEVELOPMENT / PARTIALLY IMPLEMENTED / VERIFY AND RELEASE BLOCKED
+Status: DEVELOPMENT / SIGNED VERIFY IMPLEMENTED / LIVE IDENTITY AND REVIEWER KEYS REQUIRE CONFIGURATION / RELEASE BLOCKED
 
 ## Purpose
 
@@ -24,8 +24,8 @@ The controller stores run state and structured evidence in a fixed SQLite databa
 | TEST | Commands, all-zero exit codes, regression PASS |
 | SECURITY | Secret scan, dependency scan, static analysis PASS |
 | GITHUB_CANDIDATE | Draft PR URL, exact head SHA, isolated feature branch, main base |
-| PULL_REQUEST | Exact head SHA and every configured required GitHub check (`test`, `preflight`, `attack-regression`) successful on that same SHA |
-| VERIFY | Blocked until a cryptographically authenticated independent verifier identity is configured |
+| PULL_REQUEST | Exact head SHA, every required GitHub check successful on that same SHA, and SHA-256 of the exact reviewed PR diff |
+| VERIFY | Ed25519 signature from an allow-listed reviewer key, bound to run ID, candidate SHA, exact PR diff digest, expiry, and one-time nonce; reviewer identity must differ from the authenticated run creator |
 | RELEASE | Explicit owner approval, exact release subject, Q10-Q16 all PASS |
 
 ## Commands
@@ -38,6 +38,9 @@ python scripts/evolution_controller.py create \
   --objective "Assess a governed read-only integration with CK-NEXUS" \
   --source-sha "$(git rev-parse HEAD)"
 ```
+
+Run creation now requires a short-lived owner/admin service token in CKNEXUS_EVOLUTION_CREATOR_TOKEN. The controller verifies it with the existing CKNEXUS_OMNI_IDENTITY_SECRET_HEX identity authority secret and stores the verified creator identity in the run. Never place the token or identity secret in Git, command history, evidence JSON, or PR comments.
+
 
 Record JSON evidence for the current stage:
 
@@ -67,10 +70,31 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - SECURITY requires secret, dependency, and static-analysis results to be PASS.
 - A draft GitHub candidate may be opened only after TEST and SECURITY have passed.
 - PULL_REQUEST requires all three controller-configured required checks to report success, with each check record explicitly bound to the exact candidate head SHA; missing, failed, malformed, or mismatched checks are rejected.
-- VERIFY is fail-closed: a caller-supplied reviewer name is not authentication. Evidence is rejected until a cryptographically authenticated verifier adapter proves a separate execution identity.
+- VERIFY accepts only Ed25519 attestations signed by a public key in CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON. The private key stays on the independent reviewer's machine and is never configured on the CK-NEXUS host.
+- The signature binds issuer, reviewer ID, run ID, VERIFY stage, candidate SHA, exact PR diff SHA-256, VERIFIED result, issue/expiry times, and a random one-time nonce. Attestations expire within 15 minutes; nonce reuse is rejected transactionally.
+- The reviewer key ID must differ from both the authenticated creator agent ID and service ID. A reviewer name or unsigned JSON cannot unlock VERIFY.
 - RELEASE requires owner_approval=true and current Q10-Q16 PASS evidence bound to the exact release subject.
 - Auto-merge, auto-deploy, production mutation, and third-party installation remain disabled.
-- Structured evidence hashes detect modification but do not authenticate the producer. The VERIFY stage therefore remains closed until a trusted cryptographic identity adapter is implemented and independently reviewed. Production activation must use trusted CI/API adapters and independently authenticated evidence sources.
+- Structured evidence hashes detect modification but do not authenticate the producer. Creator identity is derived from a signed owner/admin service token; reviewer identity is derived from the trusted Ed25519 key registry. Production activation must still use trusted CI/API adapters and independently authenticated evidence sources.
+
+
+## Independent verifier setup
+
+Generate the reviewer's key pair on a separate, trusted reviewer device. Keep the private key outside the repository; key generation refuses to overwrite files.
+
+    python scripts/evolution_verifier.py keygen --key-id reviewer-01 --private-key-out "$HOME/.ck-nexus/reviewer-01.key" --public-key-out "$HOME/.ck-nexus/reviewer-01.pub"
+
+Copy only the public key value into the CK-NEXUS host's protected environment configuration as JSON:
+
+    CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON='{"reviewer-01":"BASE64URL_PUBLIC_KEY"}'
+
+The host also needs the existing identity authority's CKNEXUS_OMNI_IDENTITY_SECRET_HEX and a short-lived owner/admin token supplied through CKNEXUS_EVOLUTION_CREATOR_TOKEN. Do not commit either value.
+
+The reviewer must independently obtain and inspect the exact PR diff. The signer hashes that file locally and requires an explicit confirmation:
+
+    python scripts/evolution_verifier.py sign --key-id reviewer-01 --private-key-file "$HOME/.ck-nexus/reviewer-01.key" --run-id EVO_RUN_ID --candidate-sha FULL_CANDIDATE_SHA --diff-file ./reviewed-pr.diff --confirm-reviewed
+
+The command emits the complete JSON evidence object for the VERIFY stage. Transfer that signed JSON to the CK-NEXUS host over an approved secure channel and record it with scripts/evolution_controller.py record --run-id EVO_RUN_ID --stage VERIFY. The one-time nonce is committed in the same SQLite transaction as the evidence. A successful VERIFY advances only to RELEASE; it does not merge, deploy, or authorize production changes. RELEASE still requires a separate owner approval and current Q10-Q16 evidence.
 
 ## Integration boundaries
 
@@ -90,7 +114,7 @@ The current controller implements evidence orchestration and the discovery CLI c
 1. A real AI provider must be authenticated and capability-tested.
 2. The sandbox must demonstrate isolation on the target runner.
 3. Provider budget, timeout, iteration, and concurrency limits must be enforced.
-4. The independent verifier must be a separate execution identity authenticated by a trusted signature/identity provider; until that adapter exists, the run remains BLOCKED at VERIFY and cannot become release-eligible.
+4. Configure the creator identity secret/token and at least one independent reviewer's public key. Generate the reviewer's private key on a separate machine; never store it on the CK-NEXUS host.
 5. GitHub PR creation must be restricted to a dedicated feature branch and must not bypass required checks.
 6. A full end-to-end run must produce evidence bound to the exact source revision.
 
