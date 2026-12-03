@@ -316,7 +316,7 @@ def test_verify_rejects_creator_as_reviewer_and_wrong_candidate_or_diff(
     wrong_diff = _signed_attestation(
         controller, run["run_id"], diff_sha256="e" * 64
     )
-    with pytest.raises(EvolutionError, match="verifier_candidate_or_diff_binding_mismatch"):
+    with pytest.raises(EvolutionError, match="verifier_claims_binding_mismatch"):
         controller.record_evidence(
             run["run_id"], "VERIFY", _verify_payload(wrong_diff)
         )
