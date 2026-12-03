@@ -12,7 +12,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 STAGES = (
     "DISCOVERY",
@@ -44,7 +44,6 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
-SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 
 
 class EvolutionError(ValueError):
@@ -61,14 +60,6 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _is_relative_to(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False
 
 
 class EvolutionController:
@@ -88,7 +79,7 @@ class EvolutionController:
         if not SHA_RE.fullmatch(source_sha):
             raise EvolutionError("source_sha_must_be_full_git_commit")
         self.runs_dir.mkdir(parents=True, exist_ok=True)
-        run_id = f"evo-{uuid4().hex[:16]}"
+        run_id = f"evo-{uuid4().hex}"
         record: dict[str, Any] = {
             "schema_version": 1,
             "run_id": run_id,
@@ -114,16 +105,24 @@ class EvolutionController:
         self._write(record)
         return record
 
-    def record_evidence(
-        self, run_id: str, stage: str, evidence_path: str | Path
-    ) -> dict[str, Any]:
+    def evidence_path(self, run_id: str, stage: str) -> Path:
+        """Return the fixed evidence location for a validated run ID and stage."""
+        key = self._run_key(run_id)
+        normalized_stage = stage.upper()
+        if normalized_stage not in STAGES:
+            raise EvolutionError("unknown_stage")
+        return self.root / "evidence" / "evolution" / "artifacts" / key / f"{normalized_stage}.json"
+
+    def record_evidence(self, run_id: str, stage: str) -> dict[str, Any]:
         record = self._load(run_id)
         stage = stage.upper()
         if stage not in STAGES:
             raise EvolutionError("unknown_stage")
         if stage != record["current_stage"]:
             raise EvolutionError("evidence_must_match_current_stage")
-        artifact = self._safe_artifact_path(evidence_path)
+        artifact = self.evidence_path(run_id, stage)
+        if not artifact.is_file():
+            raise EvolutionError("stage_evidence_artifact_missing")
         try:
             payload = json.loads(artifact.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -169,7 +168,7 @@ class EvolutionController:
         entry = record["stages"][stage]
         if entry["state"] != "EVIDENCE_RECORDED" or not entry.get("evidence"):
             raise EvolutionError("current_stage_requires_evidence")
-        self._verify_evidence_integrity(entry["evidence"])
+        self._verify_evidence_integrity(run_id, stage, entry["evidence"])
         self._validate_stage_result(stage, entry["evidence"].get("result"))
         entry["state"] = "COMPLETE"
         index = STAGES.index(stage)
@@ -258,27 +257,30 @@ class EvolutionController:
         if result not in allowed[stage]:
             raise EvolutionError("stage_result_not_admissible")
 
-    def _verify_evidence_integrity(self, evidence: dict[str, Any]) -> None:
-        artifact = self._safe_artifact_path(evidence["path"])
+    def _verify_evidence_integrity(
+        self, run_id: str, stage: str, evidence: dict[str, Any]
+    ) -> None:
+        artifact = self.evidence_path(run_id, stage)
+        expected_relative = str(artifact.relative_to(self.root))
+        if evidence.get("path") != expected_relative:
+            raise EvolutionError("evidence_path_identity_mismatch")
         if not artifact.is_file() or _sha256(artifact) != evidence["sha256"]:
             raise EvolutionError("evidence_missing_or_modified")
         payload = json.loads(artifact.read_text(encoding="utf-8"))
         if payload.get("subject_sha") != evidence["subject_sha"]:
             raise EvolutionError("evidence_subject_changed")
 
-    def _safe_artifact_path(self, value: str | Path) -> Path:
-        candidate = Path(value)
-        if candidate.is_absolute():
-            raise EvolutionError("evidence_path_must_be_repository_relative")
-        resolved = (self.root / candidate).resolve()
-        if not _is_relative_to(resolved, self.root) or not resolved.is_file():
-            raise EvolutionError("evidence_path_outside_repo_or_missing")
-        return resolved
+    def _run_key(self, run_id: str) -> str:
+        if not isinstance(run_id, str) or not run_id.startswith("evo-"):
+            raise EvolutionError("invalid_run_id")
+        try:
+            return UUID(run_id[4:]).hex
+        except (ValueError, AttributeError):
+            raise EvolutionError("invalid_run_id") from None
 
     def _path(self, run_id: str) -> Path:
-        if not SAFE_ID_RE.fullmatch(run_id):
-            raise EvolutionError("invalid_run_id")
-        return self.runs_dir / f"{run_id}.json"
+        key = self._run_key(run_id)
+        return self.runs_dir / f"{key}.json"
 
     def _load(self, run_id: str) -> dict[str, Any]:
         path = self._path(run_id)

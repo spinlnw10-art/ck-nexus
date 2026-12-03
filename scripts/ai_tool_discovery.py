@@ -135,15 +135,10 @@ async def _run(args: argparse.Namespace) -> int:
     result = await collect_candidates(
         args.query, adapter, max_queries=args.max_queries, per_query=args.per_query
     )
-    output = Path(args.output) if args.output else (
+    output = (
         ROOT / "evidence" / "evolution" / "discovery" /
         f"tool-candidates-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
     )
-    if not output.is_absolute():
-        output = ROOT / output
-    output = output.resolve()
-    if ROOT not in output.parents:
-        raise ValueError("output must remain inside the repository")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     print(json.dumps({
@@ -163,7 +158,6 @@ def main() -> int:
     parser.add_argument("--searxng-url")
     parser.add_argument("--max-queries", type=int, default=6)
     parser.add_argument("--per-query", type=int, default=10)
-    parser.add_argument("--output")
     args = parser.parse_args()
     return asyncio.run(_run(args))
 

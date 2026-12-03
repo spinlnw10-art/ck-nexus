@@ -41,12 +41,11 @@ python scripts/evolution_controller.py create \
   --source-sha "$(git rev-parse HEAD)"
 ```
 
-Record evidence for the current stage:
+Write the stage JSON evidence to the fixed path returned by `EvolutionController.evidence_path(run_id, stage)`, then record it. The CLI does not accept arbitrary filesystem paths:
 
 ```bash
 python scripts/evolution_controller.py record \
-  --run-id EVO_RUN_ID --stage DISCOVERY \
-  --evidence evidence/evolution/discovery.json
+  --run-id EVO_RUN_ID --stage DISCOVERY
 ```
 
 Advance only after evidence has been accepted:
@@ -61,7 +60,7 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - The controller never executes arbitrary shell commands or installs external software.
 - External repositories, README files, tool descriptions, prompts, and search results are untrusted data.
 - Discovery and approval are separate. A high relevance score does not grant trust or execution permission.
-- Evidence paths must remain inside the repository. Symlink/path traversal is rejected.
+- Evidence files use a fixed per-run/per-stage path derived from a canonical UUID and a fixed stage name; the CLI never accepts an arbitrary evidence path.
 - Evidence is bound to the baseline or exact candidate commit; a changed artifact invalidates the transition.
 - TEST requires every recorded command exit code to be zero and regression_result=PASS.
 - SECURITY requires secret, dependency, and static-analysis results to be PASS.

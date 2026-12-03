@@ -20,7 +20,6 @@ def main() -> int:
     record = commands.add_parser("record", help="record evidence for the current stage")
     record.add_argument("--run-id", required=True)
     record.add_argument("--stage", required=True)
-    record.add_argument("--evidence", required=True)
     advance = commands.add_parser("advance", help="advance only when current evidence is valid")
     advance.add_argument("--run-id", required=True)
     status = commands.add_parser("status", help="show a run")
@@ -33,7 +32,7 @@ def main() -> int:
                 title=args.title, objective=args.objective, source_sha=args.source_sha
             )
         elif args.command == "record":
-            result = controller.record_evidence(args.run_id, args.stage, args.evidence)
+            result = controller.record_evidence(args.run_id, args.stage)
         elif args.command == "advance":
             result = controller.advance(args.run_id)
         else:

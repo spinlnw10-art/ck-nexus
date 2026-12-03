@@ -10,7 +10,7 @@ BASE = "a" * 40
 CANDIDATE = "b" * 40
 
 
-def evidence(tmp_path, stage, **overrides):
+def evidence(controller, run_id, stage, **overrides):
     payload = {
         "subject_sha": BASE,
         "result": "PASS",
@@ -48,10 +48,10 @@ def evidence(tmp_path, stage, **overrides):
         "q10_q16": {f"Q{i}": "PASS" for i in range(10, 17)},
     }
     payload.update(overrides)
-    path = tmp_path / "evidence" / f"{stage.lower()}.json"
+    path = controller.evidence_path(run_id, stage)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload), encoding="utf-8")
-    return path.relative_to(tmp_path)
+    return path
 
 
 def create_run(tmp_path):
@@ -74,30 +74,30 @@ def test_pipeline_requires_current_stage_and_valid_evidence(tmp_path):
     controller = EvolutionController(tmp_path)
     run = create_run(tmp_path)
     with pytest.raises(EvolutionError, match="current_stage"):
-        controller.record_evidence(run["run_id"], "RESEARCH", evidence(tmp_path, "research"))
-    bad = json.loads((tmp_path / evidence(tmp_path, "discovery")).read_text())
+        controller.record_evidence(run["run_id"], "RESEARCH")
+    bad = json.loads(evidence(controller, run["run_id"], "discovery").read_text())
     bad.pop("sources")
-    artifact = tmp_path / "evidence" / "bad-discovery.json"
+    artifact = controller.evidence_path(run["run_id"], "DISCOVERY")
     artifact.write_text(json.dumps(bad), encoding="utf-8")
     with pytest.raises(EvolutionError, match="missing_evidence_fields"):
-        controller.record_evidence(run["run_id"], "DISCOVERY", artifact.relative_to(tmp_path))
+        controller.record_evidence(run["run_id"], "DISCOVERY")
 
 
 def test_pipeline_advances_only_after_evidence_and_binds_candidate_sha(tmp_path):
     controller = EvolutionController(tmp_path)
     run = create_run(tmp_path)
-    path = evidence(tmp_path, "discovery")
-    controller.record_evidence(run["run_id"], "DISCOVERY", path)
+    evidence(controller, run["run_id"], "discovery")
+    controller.record_evidence(run["run_id"], "DISCOVERY")
     advanced = controller.advance(run["run_id"])
     assert advanced["current_stage"] == "RESEARCH"
     with pytest.raises(EvolutionError, match="evidence_must_match_current_stage"):
-        controller.record_evidence(run["run_id"], "DISCOVERY", path)
+        controller.record_evidence(run["run_id"], "DISCOVERY")
 
 
 def test_pipeline_rejects_failed_test_and_security_gates(tmp_path):
     controller = EvolutionController(tmp_path)
-    create_run(tmp_path)
-    bad = json.loads((tmp_path / evidence(tmp_path, "test")).read_text())
+    run = create_run(tmp_path)
+    bad = json.loads(evidence(controller, run["run_id"], "test").read_text())
     bad["exit_codes"] = [1]
     with pytest.raises(EvolutionError, match="test_exit_codes"):
         controller._validate_stage_payload("TEST", bad)
@@ -107,31 +107,28 @@ def test_pipeline_rejects_failed_test_and_security_gates(tmp_path):
         controller._validate_stage_payload("SECURITY", bad)
 
 
-def test_pipeline_rejects_evidence_path_traversal(tmp_path):
+def test_pipeline_rejects_noncanonical_run_ids(tmp_path):
     controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    outside = tmp_path.parent / "outside.json"
-    outside.write_text("{}")
-    with pytest.raises(EvolutionError, match="repository_relative"):
-        controller.record_evidence(run["run_id"], "DISCOVERY", outside)
+    with pytest.raises(EvolutionError, match="invalid_run_id"):
+        controller.status("evo-../../outside")
 
 
 def test_pipeline_detects_tampered_evidence_before_advancing(tmp_path):
     controller = EvolutionController(tmp_path)
     run = create_run(tmp_path)
-    path = evidence(tmp_path, "discovery")
-    controller.record_evidence(run["run_id"], "DISCOVERY", path)
-    (tmp_path / path).write_text('{"tampered": true}')
+    path = evidence(controller, run["run_id"], "discovery")
+    controller.record_evidence(run["run_id"], "DISCOVERY")
+    path.write_text('{"tampered": true}')
     with pytest.raises(EvolutionError, match="modified"):
         controller.advance(run["run_id"])
 
 
 def test_release_requires_owner_approval_and_every_current_release_gate(tmp_path):
     controller = EvolutionController(tmp_path)
-    create_run(tmp_path)
+    run = create_run(tmp_path)
     # Exercise the release payload validator directly; earlier stages are covered above.
-    path = evidence(tmp_path, "release")
-    payload = json.loads((tmp_path / path).read_text())
+    path = evidence(controller, run["run_id"], "release")
+    payload = json.loads(path.read_text())
     payload["subject_sha"] = CANDIDATE
     with pytest.raises(EvolutionError, match="explicit_owner"):
         controller._validate_stage_payload("RELEASE", {**payload, "owner_approval": False})
@@ -143,8 +140,8 @@ def test_release_requires_owner_approval_and_every_current_release_gate(tmp_path
 
 def test_implementation_requires_full_candidate_sha(tmp_path):
     controller = EvolutionController(tmp_path)
-    create_run(tmp_path)
-    payload = json.loads((tmp_path / evidence(tmp_path, "implementation")).read_text())
+    run = create_run(tmp_path)
+    payload = json.loads(evidence(controller, run["run_id"], "IMPLEMENT").read_text())
     payload["candidate_sha"] = "short"
     with pytest.raises(EvolutionError, match="candidate_sha"):
         controller._validate_stage_payload("IMPLEMENT", payload)
@@ -230,10 +227,10 @@ def test_complete_pipeline_requires_each_gate_and_stops_at_release_eligibility(t
         }
         if stage == "IMPLEMENT":
             payload["subject_sha"] = CANDIDATE
-        artifact = tmp_path / "evidence" / f"{stage.lower()}.json"
+        artifact = controller.evidence_path(run["run_id"], stage)
         artifact.parent.mkdir(parents=True, exist_ok=True)
         artifact.write_text(json.dumps(payload), encoding="utf-8")
-        controller.record_evidence(run["run_id"], stage, artifact.relative_to(tmp_path))
+        controller.record_evidence(run["run_id"], stage)
         advanced = controller.advance(run["run_id"])
         if stage == "GITHUB_CANDIDATE":
             assert advanced["status"] == "PR_OPENED"
