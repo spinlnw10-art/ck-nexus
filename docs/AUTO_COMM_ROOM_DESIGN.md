@@ -188,8 +188,8 @@ Every response includes:
 
 - [x] Phase 1: Review this design doc — **done**
 - [x] Phase 2: Implement MCP tools (gated) — **done** (cknexus_auto_comm_room, cknexus_auto_comm_room_status)
-- [x] Phase 3: Tests + evidence — **verified locally** (word-boundary and two-distinct-responder regressions; full suite: 1,049 passed, 2 skipped; Ruff, compileall, secret scan and scoped Bandit checks passed)
-- [x] Phase 4a: Durable room persistence — **implemented** (SqliteRoomStore; best-effort, filename-validated under the platform temporary directory)
+- [x] Phase 3: Tests + evidence — **verified locally** (word-boundary and two-distinct-responder regressions; full suite: 1,051 passed, 2 skipped; Ruff and compileall passed; secret scan passed (894 tracked files); Bandit reported 489 LOW findings and zero MEDIUM/HIGH)
+- [x] Phase 4a: Durable room persistence — **implemented** (SqliteRoomStore; best-effort at the fixed private path ~/.local/share/ck-nexus/rooms.sqlite3; caller/environment overrides are rejected)
 - [ ] Phase 4b: Scheduled/auto-triggered rooms — **intentionally out of scope** to prevent runaway loops
 
 ## References
