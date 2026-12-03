@@ -23,7 +23,11 @@ CLOCK_SKEW_SECONDS = 60
 CLAIM_KEYS = {
     "iss", "sub", "aud", "stage", "candidate_sha", "diff_sha256",
     "result", "issued_at", "expires_at", "nonce",
+    "review_record_id", "reviewer_name", "reviewer_github_id",
+    "review_outcome", "review_notes_sha256",
 }
+REVIEW_RECORD_RE = re.compile(r"^CKNEXUS-REVIEW-[A-Za-z0-9._:-]{3,100}$")
+GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 
 
 class VerifierAttestationError(ValueError):
@@ -33,6 +37,10 @@ class VerifierAttestationError(ValueError):
 @dataclass(frozen=True, slots=True)
 class VerifiedAttestation:
     verifier_id: str
+    reviewer_name: str
+    reviewer_github_id: str
+    review_record_id: str
+    review_notes_sha256: str
     nonce: str
     issued_at: int
     expires_at: int
@@ -90,6 +98,10 @@ class IndependentVerifierRegistry:
         claims = attestation.get("claims")
         if not isinstance(claims, dict) or set(claims) != CLAIM_KEYS:
             raise VerifierAttestationError("verifier_claims_invalid")
+        reviewer_name = claims.get("reviewer_name")
+        reviewer_github_id = claims.get("reviewer_github_id")
+        review_record_id = claims.get("review_record_id")
+        review_notes_sha256 = claims.get("review_notes_sha256")
         if (
             claims.get("iss") != ATTESTATION_ISSUER
             or claims.get("sub") != key_id
@@ -98,6 +110,17 @@ class IndependentVerifierRegistry:
             or claims.get("candidate_sha") != candidate_sha
             or claims.get("diff_sha256") != diff_sha256
             or claims.get("result") != "VERIFIED"
+            or claims.get("review_outcome") != "APPROVED"
+            or not isinstance(reviewer_name, str)
+            or not reviewer_name.strip()
+            or len(reviewer_name) > 160
+            or not isinstance(reviewer_github_id, str)
+            or not GITHUB_LOGIN_RE.fullmatch(reviewer_github_id)
+            or reviewer_github_id.casefold() != key_id.casefold()
+            or not isinstance(review_record_id, str)
+            or not REVIEW_RECORD_RE.fullmatch(review_record_id)
+            or not isinstance(review_notes_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", review_notes_sha256)
         ):
             raise VerifierAttestationError("verifier_claims_binding_mismatch")
         created_by = {
@@ -133,4 +156,13 @@ class IndependentVerifierRegistry:
             )
         except InvalidSignature:
             raise VerifierAttestationError("verifier_signature_invalid") from None
-        return VerifiedAttestation(key_id, nonce, issued_at, expires_at)
+        return VerifiedAttestation(
+            verifier_id=key_id,
+            reviewer_name=reviewer_name.strip(),
+            reviewer_github_id=reviewer_github_id,
+            review_record_id=review_record_id,
+            review_notes_sha256=review_notes_sha256,
+            nonce=nonce,
+            issued_at=issued_at,
+            expires_at=expires_at,
+        )
