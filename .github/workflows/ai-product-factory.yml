@@ -31,17 +31,41 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .venv/bin/python scripts/ai_github_harvester.py
+      - name: Discover public MCP/API/SDK candidates through SearXNG
+        if: ${{ vars.CKNEXUS_SEARXNG_URL != '' }}
+        env:
+          CKNEXUS_SEARXNG_URL: ${{ vars.CKNEXUS_SEARXNG_URL }}
+        run: >-
+          .venv/bin/python scripts/ai_tool_discovery.py
+          --query "MCP servers APIs SDK open source developer automation"
       - name: Discover AI provider capabilities
         run: .venv/bin/python scripts/ai_provider_capability.py
-      - name: Run deterministic factory tests
-        run: .venv/bin/pytest -q tests/test_ai_product_factory.py
+      - name: Run deterministic factory and discovery tests
+        run: >-
+          .venv/bin/pytest -q
+          tests/test_ai_product_factory.py
+          tests/test_ai_tool_discovery.py
+          tests/test_evolution_controller.py
       - name: Validate source hygiene
-        run: .venv/bin/ruff check scripts/ai_github_harvester.py scripts/ai_idea_harvester.py scripts/ai_closure_gate.py scripts/ai_provider_capability.py tests/test_ai_product_factory.py
+        run: >-
+          .venv/bin/ruff check
+          creator_app/evolution
+          scripts/ai_github_harvester.py
+          scripts/ai_idea_harvester.py
+          scripts/ai_closure_gate.py
+          scripts/ai_provider_capability.py
+          scripts/ai_tool_discovery.py
+          scripts/evolution_controller.py
+          tests/test_ai_product_factory.py
+          tests/test_ai_tool_discovery.py
+          tests/test_evolution_controller.py
       - name: Upload evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ai-product-factory-${{ github.sha }}
-          path: evidence/ai_factory/
+          path: |
+            evidence/ai_factory/
+            evidence/evolution/discovery/
           if-no-files-found: error
           retention-days: 14
       - name: Production boundary

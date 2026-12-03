@@ -61,6 +61,8 @@ jobs:
           PY
       - name: Secret scan
         run: .venv/bin/python scripts/secret_scan.py
+      - name: Evolution factory and public tool-discovery contracts
+        run: .venv/bin/pytest -q tests/test_evolution_controller.py tests/test_ai_tool_discovery.py tests/test_tool_discovery.py
       - name: Portable regression
         run: .venv/bin/pytest -q --ignore=tests/test_agnes_execution_kernel_phase2.py --ignore=tests/test_agnes_execution_kernel_phase3.py
       - name: Post-P0 development evidence boundary
