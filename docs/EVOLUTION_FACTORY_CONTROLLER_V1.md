@@ -1,6 +1,6 @@
 # CK-NEXUS Evolution Factory Controller V1
 
-Status: IMPLEMENTED / DEVELOPMENT / NOT VERIFIED FOR AUTONOMOUS PRODUCTION USE
+Status: DEVELOPMENT / PARTIALLY IMPLEMENTED / VERIFY AND RELEASE BLOCKED
 
 ## Purpose
 
@@ -25,7 +25,7 @@ The controller stores run state and structured evidence in a fixed SQLite databa
 | SECURITY | Secret scan, dependency scan, static analysis PASS |
 | GITHUB_CANDIDATE | Draft PR URL, exact head SHA, isolated feature branch, main base |
 | PULL_REQUEST | Exact head SHA and required GitHub checks `test`, `preflight`, `attack-regression` successful |
-| VERIFY | Independent reviewer, diff digest, VERIFIED result |
+| VERIFY | Blocked until a cryptographically authenticated independent verifier identity is configured |
 | RELEASE | Explicit owner approval, exact release subject, Q10-Q16 all PASS |
 
 ## Commands
@@ -67,10 +67,10 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - SECURITY requires secret, dependency, and static-analysis results to be PASS.
 - A draft GitHub candidate may be opened only after TEST and SECURITY have passed.
 - PULL_REQUEST requires all three configured required checks to report success on the exact head SHA.
-- VERIFY requires an independent reviewer after PR checks.
+- VERIFY is fail-closed: a caller-supplied reviewer name is not authentication. Evidence is rejected until a cryptographically authenticated verifier adapter proves a separate execution identity.
 - RELEASE requires owner_approval=true and current Q10-Q16 PASS evidence bound to the exact release subject.
 - Auto-merge, auto-deploy, production mutation, and third-party installation remain disabled.
-- Structured evidence is not cryptographic attestation of its producer. Production activation must use trusted CI/API adapters and independently authenticated evidence sources.
+- Structured evidence hashes detect modification but do not authenticate the producer. The VERIFY stage therefore remains closed until a trusted cryptographic identity adapter is implemented and independently reviewed. Production activation must use trusted CI/API adapters and independently authenticated evidence sources.
 
 ## Integration boundaries
 
@@ -90,7 +90,7 @@ The current controller implements evidence orchestration and the discovery CLI c
 1. A real AI provider must be authenticated and capability-tested.
 2. The sandbox must demonstrate isolation on the target runner.
 3. Provider budget, timeout, iteration, and concurrency limits must be enforced.
-4. The independent verifier must be a separate execution identity.
+4. The independent verifier must be a separate execution identity authenticated by a trusted signature/identity provider; until that adapter exists, the run remains BLOCKED at VERIFY and cannot become release-eligible.
 5. GitHub PR creation must be restricted to a dedicated feature branch and must not bypass required checks.
 6. A full end-to-end run must produce evidence bound to the exact source revision.
 
