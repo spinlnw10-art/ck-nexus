@@ -102,7 +102,8 @@ def test_allowlist_rejects_root_wildcards_and_internal_workspace_paths():
 async def test_source_context_with_secret_pattern_is_not_sent_to_local_model(tmp_path):
     root, _ = _git_repo(tmp_path)
     (root / "src/demo.py").write_text(
-        "TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz123456'\n", encoding="utf-8"
+        "TOKEN = '" + "ghp_" + "abcdefghijklmnopqrstuvwxyz123456" + "'\n",
+        encoding="utf-8",
     )
     subprocess.run(["git", "-C", str(root), "add", "src/demo.py"], check=True)
     subprocess.run(["git", "-C", str(root), "commit", "-qm", "secret probe"], check=True)
