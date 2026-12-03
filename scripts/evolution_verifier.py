@@ -20,6 +20,8 @@ from pathlib import Path
 
 ATTESTATION_ISSUER = "ck-nexus-evolution-verifier"
 KEY_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}$")
+GITHUB_LOGIN_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+REVIEW_RECORD_RE = re.compile(r"^CKNEXUS-REVIEW-[A-Za-z0-9._:-]{3,100}$")
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
 
@@ -86,6 +88,16 @@ def sign(args: argparse.Namespace) -> int:
         raise SystemExit("explicit --confirm-reviewed acknowledgement is required")
     if not KEY_ID_RE.fullmatch(args.key_id):
         raise SystemExit("invalid key id")
+    if not GITHUB_LOGIN_RE.fullmatch(args.reviewer_github_id):
+        raise SystemExit("invalid reviewer GitHub login")
+    if args.reviewer_github_id.casefold() != args.key_id.casefold():
+        raise SystemExit("reviewer GitHub login must match the allow-listed key id")
+    if not args.reviewer_name.strip() or len(args.reviewer_name.strip()) > 160:
+        raise SystemExit("reviewer name is required and must be at most 160 characters")
+    if not REVIEW_RECORD_RE.fullmatch(args.review_record_id):
+        raise SystemExit("invalid review record id")
+    if args.review_outcome != "APPROVED":
+        raise SystemExit("only an APPROVED independent review can produce VERIFIED evidence")
     if not re.fullmatch(r"evo-[0-9a-f]{32}", args.run_id):
         raise SystemExit("invalid run id")
     if not re.fullmatch(r"[0-9a-f]{40}", args.candidate_sha):
@@ -96,6 +108,10 @@ def sign(args: argparse.Namespace) -> int:
     if not diff_path.is_file() or diff_path.stat().st_size > 25 * 1024 * 1024:
         raise SystemExit("reviewed diff file is missing or exceeds 25 MiB")
     diff_sha256 = hashlib.sha256(diff_path.read_bytes()).hexdigest()
+    notes_path = Path(args.review_notes_file)
+    if not notes_path.is_file() or notes_path.stat().st_size > 65536:
+        raise SystemExit("review notes file is missing or exceeds 64 KiB")
+    review_notes_sha256 = hashlib.sha256(notes_path.read_bytes()).hexdigest()
     private_path = Path(args.private_key_file)
     if private_path.stat().st_mode & 0o077:
         raise SystemExit("private key file permissions must be 0600")
@@ -108,6 +124,11 @@ def sign(args: argparse.Namespace) -> int:
         "candidate_sha": args.candidate_sha,
         "diff_sha256": diff_sha256,
         "result": "VERIFIED",
+        "review_record_id": args.review_record_id,
+        "reviewer_name": args.reviewer_name.strip(),
+        "reviewer_github_id": args.reviewer_github_id,
+        "review_outcome": args.review_outcome,
+        "review_notes_sha256": review_notes_sha256,
         "issued_at": now,
         "expires_at": now + args.ttl_seconds,
         "nonce": secrets.token_hex(16),
@@ -151,6 +172,19 @@ def main() -> int:
     signer.add_argument("--private-key-file", required=True)
     signer.add_argument("--run-id", required=True)
     signer.add_argument("--candidate-sha", required=True)
+    signer.add_argument("--review-record-id", required=True)
+    signer.add_argument("--reviewer-name", required=True)
+    signer.add_argument("--reviewer-github-id", required=True)
+    signer.add_argument(
+        "--review-outcome",
+        required=True,
+        choices=("APPROVED", "APPROVED WITH CONDITIONS", "REQUEST CHANGES", "REJECTED"),
+    )
+    signer.add_argument(
+        "--review-notes-file",
+        required=True,
+        help="review findings/notes file whose digest is included in the signed claims",
+    )
     signer.add_argument(
         "--diff-file",
         required=True,
