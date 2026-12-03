@@ -15,12 +15,19 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from creator_app.provider_router import (
     ProviderCapabilities,
     ProviderKind,
 )
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """Never follow redirects for credential-bearing provider requests."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
 
 
 def _require_safe_provider_url(url: str) -> None:
@@ -238,7 +245,7 @@ class GeminiAdapter:
 
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/"
-            f"models/{self.model}:generateContent?key={key}"
+            f"models/{self.model}:generateContent"
         )
         _require_safe_provider_url(url)
         payload = json.dumps(
@@ -254,12 +261,16 @@ class GeminiAdapter:
             method="POST",
             headers={
                 "Content-Type": "application/json",
+                # Keep the API key out of the URL/query string to avoid leaking
+                # it in logs, proxies or redirect targets.
+                "x-goog-api-key": key,
             },
         )
 
         def _call() -> str:
             try:
-                with urlopen(request, timeout=self.timeout_seconds) as response:  # nosec B310
+                opener = build_opener(_NoRedirectHandler())
+                with opener.open(request, timeout=self.timeout_seconds) as response:
                     body = json.loads(response.read().decode("utf-8"))
             except Exception as exc:
                 if self._quota:
