@@ -250,8 +250,10 @@ def _signed_attestation(
         "review_record_id": "CKNEXUS-REVIEW-TEST-001",
         "reviewer_name": "Independent Reviewer",
         "reviewer_github_id": key_id,
+        "reviewer_organization": "Independent Review Group",
         "review_outcome": review_outcome,
         "review_notes_sha256": "e" * 64,
+        "review_form_sha256": "f" * 64,
         "issued_at": now if issued_at is None else issued_at,
         "expires_at": now + 300 if expires_at is None else expires_at,
         "nonce": nonce or uuid.uuid4().hex,
@@ -289,9 +291,11 @@ def test_pipeline_accepts_trusted_independent_signature_and_consumes_nonce(
     assert verify_evidence["verifier_id"] == "reviewer-1"
     assert verify_evidence["reviewer_name"] == "Independent Reviewer"
     assert verify_evidence["reviewer_github_id"] == "reviewer-1"
+    assert verify_evidence["reviewer_organization"] == "Independent Review Group"
     assert verify_evidence["review_record_id"] == "CKNEXUS-REVIEW-TEST-001"
     assert verify_evidence["review_outcome"] == "APPROVED"
     assert verify_evidence["review_notes_sha256"] == "e" * 64
+    assert verify_evidence["review_form_sha256"] == "f" * 64
     advanced = controller.advance(run["run_id"])
     assert advanced["status"] == "INDEPENDENTLY_VERIFIED"
     assert advanced["current_stage"] == "RELEASE"
