@@ -172,3 +172,48 @@ def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
     )
     assert result.returncode != 0
     assert "permissions must be 0600" in result.stderr
+
+
+
+def test_signer_rejects_nonapproved_outcome_and_unbound_github_login(tmp_path):
+    _, private_path, _ = _keygen(tmp_path)
+    diff_path = tmp_path / "reviewed.diff"
+    diff_path.write_text("reviewed exact candidate diff", encoding="utf-8")
+    notes_path = tmp_path / "review-notes.txt"
+    notes_path.write_text("review findings", encoding="utf-8")
+    common = [
+        sys.executable,
+        str(SIGNER),
+        "sign",
+        "--key-id",
+        "reviewer-test",
+        "--private-key-file",
+        str(private_path),
+        "--run-id",
+        "evo-" + "1" * 32,
+        "--candidate-sha",
+        "b" * 40,
+        "--review-record-id",
+        "CKNEXUS-REVIEW-TEST-002",
+        "--reviewer-name",
+        "Independent Reviewer",
+        "--review-notes-file",
+        str(notes_path),
+        "--diff-file",
+        str(diff_path),
+        "--confirm-reviewed",
+    ]
+    nonapproved = subprocess.run(
+        [*common, "--reviewer-github-id", "reviewer-test",
+         "--review-outcome", "APPROVED WITH CONDITIONS"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    assert nonapproved.returncode != 0
+    assert "only an APPROVED" in nonapproved.stderr
+    mismatched_identity = subprocess.run(
+        [*common, "--reviewer-github-id", "different-login",
+         "--review-outcome", "APPROVED"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    assert mismatched_identity.returncode != 0
+    assert "must match the allow-listed key id" in mismatched_identity.stderr
