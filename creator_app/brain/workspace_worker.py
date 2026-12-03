@@ -101,7 +101,10 @@ class WorkspaceCodeWorker:
                 timeout_seconds=30,
             )
             if check.timed_out or check.returncode != 0:
-                raise SandboxViolation("patch_check_failed")
+                detail = " ".join((check.stderr or "").split())[:240]
+                raise SandboxViolation(
+                    f"patch_check_failed:exit={check.returncode}:timeout={check.timed_out}:{detail}"
+                )
             applied = await self.runner.run(
                 workspace=workspace.path,
                 execution_id=workspace_id + "-apply",
