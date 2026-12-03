@@ -252,6 +252,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.metrics_registry = metrics_registry
     app.state.runtime_binding_required = runtime_binding_required
     app.state.connector_fabric = connector_fabric
+    app.state.provider_session_keys = {}
 
     async def require_access_token(
         authorization: str | None = Header(default=None),
@@ -1465,15 +1466,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/providers/scan")
     async def api_providers_scan():
-        return scan_all()
+        return scan_all(app.state.provider_session_keys)
+
+    @app.post("/api/providers/{slug}/set-key")
+    async def api_provider_set_key(
+        slug: str,
+        request: Request,
+        _: None = Depends(require_access_token),
+    ):
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+        if not isinstance(payload, dict) or not isinstance(payload.get("key"), str):
+            raise HTTPException(status_code=400, detail="A provider key is required")
+        from creator_app.provider_hub import set_provider_key
+        result = set_provider_key(slug, payload["key"], app.state.provider_session_keys)
+        if not result.get("success"):
+            raise HTTPException(
+                status_code=400,
+                detail=result.get("error", "Key validation failed"),
+            )
+        if slug == "openai":
+            credential_broker.put_ephemeral(
+                CredentialId.OPENAI_API_KEY,
+                payload["key"],
+                source="provider_hub_session",
+            )
+        result["runtime_ready"] = False
+        return result
 
     @app.get("/api/providers/{slug}/validate")
     async def api_provider_validate(slug: str):
-        return validate_provider(slug)
+        return validate_provider(slug, app.state.provider_session_keys)
 
     @app.get("/api/providers/validate-all")
     async def api_providers_validate_all():
-        return validate_all_providers()
+        return validate_all_providers(app.state.provider_session_keys)
 
     # ── Assistant Registry Routes ──
     from creator_app.assistant_registry import (
