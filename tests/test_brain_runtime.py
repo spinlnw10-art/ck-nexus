@@ -113,3 +113,70 @@ def test_journal_rejects_untrusted_outcomes_and_secret_shaped_refs(tmp_path):
         journal.record_observation(
             task="task", outcome="reported_success", evidence_refs=["ghp_" + "a" * 30]
         )
+
+
+@pytest.mark.asyncio
+async def test_brain_dispatch_invokes_role_graph_without_claiming_code_mutation(tmp_path):
+    from types import SimpleNamespace
+
+    class FakeGraph:
+        def as_dict(self):
+            return {"nodes": [{"node_id": "research"}]}
+
+    class FakeOrchestrator:
+        def __init__(self):
+            self.request = None
+            self.repair_cycles = None
+
+        def plan(self, request, *, priority, context):
+            self.request = (request, priority, context)
+            return FakeGraph()
+
+        async def dispatch(self, graph, *, max_repair_cycles):
+            self.repair_cycles = max_repair_cycles
+            return SimpleNamespace(
+                execution_state=SimpleNamespace(value="COMPLETED"),
+                results={"research": {"state": "completed"}},
+            )
+
+    orchestrator = FakeOrchestrator()
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path=tmp_path / "brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing",
+        orchestrator=orchestrator,
+    )
+    result = await brain.dispatch(
+        "route a CK-NEXUS task",
+        priority=1,
+        context="preserve development-only boundaries",
+        max_repair_cycles=3,
+    )
+    assert orchestrator.request == (
+        "route a CK-NEXUS task",
+        1,
+        "preserve development-only boundaries",
+    )
+    assert orchestrator.repair_cycles == 3
+    assert result["execution_state"] == "COMPLETED"
+    assert result["execution_mode"] == "AI_ROLE_ANALYSIS"
+    assert result["code_mutation_performed"] is False
+    assert result["external_mutation_authorized"] is False
+    assert result["production_status"] == "NO-GO"
+
+
+@pytest.mark.parametrize("cycles", [-1, 6, True, 1.5])
+def test_brain_dispatch_rejects_unbounded_repair_cycles(tmp_path, cycles):
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path=tmp_path / "brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing",
+    )
+    with pytest.raises(ValueError, match="max_repair_cycles"):
+        import asyncio
+
+        asyncio.run(brain.dispatch("route task", max_repair_cycles=cycles))

@@ -1123,6 +1123,30 @@ def cknexus_brain_plan(request: str, priority: int = 2, context: str = "") -> di
 
 
 @mcp.tool()
+async def cknexus_brain_dispatch(
+    request: str,
+    priority: int = 2,
+    context: str = "",
+    max_repair_cycles: int = 2,
+) -> dict[str, Any]:
+    # Execute the bounded AI role graph; repository files remain read-only.
+    try:
+        return await get_brain_runtime().dispatch(
+            request,
+            priority=priority,
+            context=context,
+            max_repair_cycles=max_repair_cycles,
+        )
+    except ValueError as exc:
+        return _task_result_error("INVALID_BRAIN_DISPATCH", str(exc))
+    except Exception as exc:
+        return _task_result_error(
+            "BRAIN_DISPATCH_FAILED",
+            f"Role dispatch failed ({type(exc).__name__}); no repository mutation was performed.",
+        )
+
+
+@mcp.tool()
 def cknexus_brain_learning_context(task: str) -> dict[str, Any]:
     """Return bounded learning context derived only from verified evidence summaries."""
     return {

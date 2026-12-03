@@ -150,6 +150,34 @@ class BrainRuntime:
             "release_evidence": False,
         }
 
+    async def dispatch(self, request: str, *, priority=2, context="", max_repair_cycles=2):
+        # Run the bounded role graph; role output is advisory, never a code mutation.
+        if not isinstance(request, str) or not request.strip() or len(request) > 20000:
+            raise ValueError("request must be non-empty and at most 20000 characters")
+        if priority not in {1, 2, 3}:
+            raise ValueError("priority must be 1, 2 or 3")
+        if (
+            isinstance(max_repair_cycles, bool)
+            or not isinstance(max_repair_cycles, int)
+            or not 0 <= max_repair_cycles <= 5
+        ):
+            raise ValueError("max_repair_cycles must be between 0 and 5")
+        graph = self.orchestrator.plan(request, priority=priority, context=context)
+        result = await self.orchestrator.dispatch(
+            graph,
+            max_repair_cycles=max_repair_cycles,
+        )
+        return {
+            "plan": graph.as_dict(),
+            "results": result.results,
+            "execution_state": result.execution_state.value,
+            "execution_mode": "AI_ROLE_ANALYSIS",
+            "code_mutation_performed": False,
+            "external_mutation_authorized": False,
+            "production_status": "NO-GO",
+            "release_evidence": False,
+        }
+
     def learning_context(self, task):
         return AgentLearningMemory(self.evidence_dir, max_records=20).context_for(task)
 
