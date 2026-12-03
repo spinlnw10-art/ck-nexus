@@ -79,7 +79,7 @@ ____________________________________________________________________
 
 The controller does not trust a handwritten name, checkbox, GitHub review label, or unsigned JSON as proof of independent review. For APPROVED only, the reviewer must run scripts/evolution_verifier.py on a separate trusted device and sign the exact run ID, candidate SHA, and SHA-256 digest of the reviewed PR diff. The private key stays on that device; only the public key may be registered in the protected verifier-key configuration.
 
-The current signer emits result=VERIFIED. Therefore only APPROVED maps to a passing VERIFY attestation. The other three outcomes must not produce a passing attestation. The signed attestation includes the review record ID, reviewer name, reviewer GitHub login, APPROVED outcome, SHA-256 of the reviewer notes, run ID, candidate SHA, and exact diff digest. The reviewer GitHub login must match the allow-listed key ID. The attestation expires, is single-use, and is bound to the run, candidate SHA, and exact diff digest.
+The current signer emits result=VERIFIED. Therefore only APPROVED maps to a passing VERIFY attestation. The other three outcomes must not produce a passing attestation. The signed attestation includes the review record ID, reviewer name, organization/entity, reviewer GitHub login, APPROVED outcome, SHA-256 of the completed sign-off form, SHA-256 of reviewer notes, run ID, candidate SHA, and exact diff digest. The completed form itself must be supplied to the signer; only its digest is stored in the controller evidence. The reviewer GitHub login must match the allow-listed key ID. The attestation expires, is single-use, and is bound to the run, candidate SHA, and exact diff digest.
 
 ## 4. Evidence and verification record
 
