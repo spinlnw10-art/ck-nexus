@@ -1,8 +1,16 @@
 from __future__ import annotations
 
+import base64
+import json
 import sqlite3
+import time
+import uuid
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from creator_app.council_authority.identity import IdentityVerifier
+from creator_app.evolution.verifier import ATTESTATION_ISSUER, IndependentVerifierRegistry
 
 import creator_app.evolution.controller as controller_module
 from creator_app.evolution import STAGES, EvolutionController, EvolutionError
@@ -13,12 +21,30 @@ CANDIDATE = "b" * 40
 
 def make_controller(tmp_path, monkeypatch):
     monkeypatch.setattr(controller_module, "DB_PATH", tmp_path / "evolution.sqlite3")
-    return EvolutionController()
+    identity_verifier = IdentityVerifier(b"i" * 32)
+    reviewer_key = Ed25519PrivateKey.generate()
+    controller = EvolutionController(
+        identity_verifier=identity_verifier,
+        verifier_registry=IndependentVerifierRegistry(
+            {
+                "reviewer-1": reviewer_key.public_key(),
+                "owner-1": reviewer_key.public_key(),
+            }
+        ),
+    )
+    controller._test_reviewer_key = reviewer_key
+    return controller
 
 
 def make_run(controller):
+    token = controller.identity_verifier.issue(
+        service_id="owner-console", agent_id="owner-1", role="owner"
+    )
     return controller.create(
-        title="Test evolution", objective="Test guarded transitions", source_sha=BASE
+        title="Test evolution",
+        objective="Test guarded transitions",
+        source_sha=BASE,
+        creator_token=token,
     )
 
 
@@ -48,7 +74,7 @@ def evidence(stage, **overrides):
         "dependency_scan": "PASS",
         "static_analysis": "PASS",
         "reviewer": "independent-reviewer",
-        "diff_sha256": "c" * 64,
+        "diff_sha256": "d" * 64,
         "head_sha": CANDIDATE,
         "required_checks": [
             {"name": "test", "conclusion": "success", "head_sha": CANDIDATE},
@@ -140,8 +166,9 @@ def test_pipeline_rejects_failed_test_and_security_gates(tmp_path, monkeypatch):
     bad = evidence("PULL_REQUEST", required_checks=failed_checks)
     with pytest.raises(EvolutionError, match="required_github_checks"):
         controller._validate_stage_payload("PULL_REQUEST", bad)
-    with pytest.raises(EvolutionError, match="independent_verifier_authentication_unavailable"):
-        controller._validate_stage_payload("VERIFY", evidence("VERIFY"))
+    bad = evidence("VERIFY", attestation="not-an-attestation")
+    with pytest.raises(EvolutionError, match="verifier_attestation_required"):
+        controller._validate_stage_payload("VERIFY", bad)
 
 
 def test_pipeline_rejects_noncanonical_run_ids(tmp_path, monkeypatch):
@@ -191,24 +218,148 @@ def test_advance_cannot_skip_next_stage_without_evidence(tmp_path, monkeypatch):
         controller.advance(run["run_id"])
 
 
-def test_pipeline_stops_at_verify_until_authenticated_independent_verifier_exists(
+def _advance_to_verify(controller, run):
+    for stage in STAGES[: STAGES.index("VERIFY")]:
+        controller.record_evidence(run["run_id"], stage, evidence(stage))
+        advanced = controller.advance(run["run_id"])
+    assert advanced["current_stage"] == "VERIFY"
+    return advanced
+
+
+def _signed_attestation(
+    controller,
+    run_id,
+    *,
+    key_id="reviewer-1",
+    candidate_sha=CANDIDATE,
+    diff_sha256="d" * 64,
+    nonce=None,
+    issued_at=None,
+    expires_at=None,
+):
+    now = int(time.time())
+    claims = {
+        "iss": ATTESTATION_ISSUER,
+        "sub": key_id,
+        "aud": run_id,
+        "stage": "VERIFY",
+        "candidate_sha": candidate_sha,
+        "diff_sha256": diff_sha256,
+        "result": "VERIFIED",
+        "issued_at": now if issued_at is None else issued_at,
+        "expires_at": now + 300 if expires_at is None else expires_at,
+        "nonce": nonce or uuid.uuid4().hex,
+    }
+    canonical = json.dumps(
+        claims, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+    signature = base64.urlsafe_b64encode(
+        controller._test_reviewer_key.sign(canonical)
+    ).rstrip(b"=").decode("ascii")
+    return {"key_id": key_id, "claims": claims, "signature": signature}
+
+
+def _verify_payload(attestation, **overrides):
+    payload = evidence(
+        "VERIFY",
+        diff_sha256="d" * 64,
+        attestation=attestation,
+    )
+    payload.update(overrides)
+    return payload
+
+
+def test_pipeline_accepts_trusted_independent_signature_and_consumes_nonce(
     tmp_path, monkeypatch
 ):
     controller = make_controller(tmp_path, monkeypatch)
     run = make_run(controller)
-    for stage in STAGES[:STAGES.index("VERIFY")]:
-        controller.record_evidence(run["run_id"], stage, evidence(stage))
-        advanced = controller.advance(run["run_id"])
-    assert advanced["status"] == "PR_CHECKS_PASSED"
-    assert advanced["current_stage"] == "VERIFY"
-    with pytest.raises(EvolutionError, match="independent_verifier_authentication_unavailable"):
-        controller.record_evidence(run["run_id"], "VERIFY", evidence("VERIFY"))
-    final = controller.status(run["run_id"])
-    assert final["status"] == "PR_CHECKS_PASSED"
-    assert final["current_stage"] == "VERIFY"
-    assert final["stages"]["VERIFY"]["state"] == "PENDING"
-    assert final["authority"]["auto_merge"] is False
-    assert final["authority"]["auto_deploy"] is False
+    _advance_to_verify(controller, run)
+    attestation = _signed_attestation(controller, run["run_id"])
+    recorded = controller.record_evidence(
+        run["run_id"], "VERIFY", _verify_payload(attestation)
+    )
+    assert recorded["stages"]["VERIFY"]["evidence"]["verifier_id"] == "reviewer-1"
+    advanced = controller.advance(run["run_id"])
+    assert advanced["status"] == "INDEPENDENTLY_VERIFIED"
+    assert advanced["current_stage"] == "RELEASE"
+
+
+def test_verify_rejects_forged_signature_and_untrusted_identity(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    _advance_to_verify(controller, run)
+    forged = _signed_attestation(controller, run["run_id"])
+    forged["signature"] = "A" + forged["signature"][1:]
+    with pytest.raises(EvolutionError, match="verifier_signature_invalid"):
+        controller.record_evidence(
+            run["run_id"], "VERIFY", _verify_payload(forged)
+        )
+    unknown = _signed_attestation(controller, run["run_id"], key_id="unknown-9")
+    with pytest.raises(EvolutionError, match="independent_verifier_not_trusted"):
+        controller.record_evidence(
+            run["run_id"], "VERIFY", _verify_payload(unknown)
+        )
+
+
+def test_verify_rejects_creator_as_reviewer_and_wrong_candidate_or_diff(
+    tmp_path, monkeypatch
+):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    _advance_to_verify(controller, run)
+    same_actor = _signed_attestation(controller, run["run_id"], key_id="owner-1")
+    with pytest.raises(EvolutionError, match="independent_verifier_must_be_distinct"):
+        controller.record_evidence(
+            run["run_id"], "VERIFY", _verify_payload(same_actor)
+        )
+    wrong_diff = _signed_attestation(
+        controller, run["run_id"], diff_sha256="e" * 64
+    )
+    with pytest.raises(EvolutionError, match="verifier_candidate_or_diff_binding_mismatch"):
+        controller.record_evidence(
+            run["run_id"], "VERIFY", _verify_payload(wrong_diff)
+        )
+
+
+def test_verify_rejects_expired_and_replayed_attestations(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    first = make_run(controller)
+    _advance_to_verify(controller, first)
+    now = int(time.time())
+    expired = _signed_attestation(
+        controller,
+        first["run_id"],
+        issued_at=now - 1000,
+        expires_at=now - 1,
+    )
+    with pytest.raises(EvolutionError, match="verifier_attestation_expired_or_time_invalid"):
+        controller.record_evidence(
+            first["run_id"], "VERIFY", _verify_payload(expired)
+        )
+    nonce = uuid.uuid4().hex
+    valid = _signed_attestation(controller, first["run_id"], nonce=nonce)
+    controller.record_evidence(first["run_id"], "VERIFY", _verify_payload(valid))
+    second = make_run(controller)
+    _advance_to_verify(controller, second)
+    replay = _signed_attestation(controller, second["run_id"], nonce=nonce)
+    with pytest.raises(EvolutionError, match="verifier_attestation_replayed"):
+        controller.record_evidence(
+            second["run_id"], "VERIFY", _verify_payload(replay)
+        )
+
+
+def test_create_requires_authenticated_owner_identity(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    with pytest.raises(EvolutionError, match="creator_identity_token_required"):
+        controller.create(title="x", objective="y", source_sha=BASE)
+    agent_token = controller.identity_verifier.issue(
+        service_id="agent-service", agent_id="agent-1", role="agent"
+    )
+    with pytest.raises(EvolutionError, match="creator_identity_not_authorized"):
+        controller.create(
+            title="x", objective="y", source_sha=BASE, creator_token=agent_token
+        )
 
 def test_controller_uses_parameterized_sqlite_queries(tmp_path, monkeypatch):
     controller = make_controller(tmp_path, monkeypatch)
