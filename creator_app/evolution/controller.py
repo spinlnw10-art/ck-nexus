@@ -80,8 +80,49 @@ def _digest(value: dict[str, Any]) -> str:
 class EvolutionController:
     """Persistent, transactional, evidence-gated evolution run controller."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        identity_verifier: IdentityVerifier | None = None,
+        verifier_registry: IndependentVerifierRegistry | None = None,
+    ) -> None:
         self.db_path = DB_PATH
+        if identity_verifier is None:
+            secret_hex = os.environ.get("CKNEXUS_OMNI_IDENTITY_SECRET_HEX", "")
+            if secret_hex:
+                try:
+                    identity_verifier = IdentityVerifier(
+                        bytes.fromhex(secret_hex),
+                        issuer=os.environ.get("CKNEXUS_OMNI_TOKEN_ISSUER", "ck-nexus"),
+                    )
+                except (ValueError, TypeError):
+                    raise EvolutionError("creator_identity_configuration_invalid") from None
+        self.identity_verifier = identity_verifier
+        if verifier_registry is None:
+            raw_keys = os.environ.get("CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON", "")
+            if raw_keys:
+                try:
+                    encoded_keys = json.loads(raw_keys)
+                    if not isinstance(encoded_keys, dict):
+                        raise ValueError("registry must be an object")
+                    public_keys = {}
+                    for key_id, encoded in encoded_keys.items():
+                        if not isinstance(key_id, str) or not isinstance(encoded, str):
+                            raise ValueError("registry entry invalid")
+                        raw_key = base64.urlsafe_b64decode(
+                            encoded + "=" * (-len(encoded) % 4)
+                        )
+                        if (
+                            base64.urlsafe_b64encode(raw_key).rstrip(b"=").decode("ascii")
+                            != encoded
+                            or len(raw_key) != 32
+                        ):
+                            raise ValueError("public key encoding invalid")
+                        public_keys[key_id] = Ed25519PublicKey.from_public_bytes(raw_key)
+                    verifier_registry = IndependentVerifierRegistry(public_keys)
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    raise EvolutionError("independent_verifier_configuration_invalid") from None
+        self.verifier_registry = verifier_registry or IndependentVerifierRegistry()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
