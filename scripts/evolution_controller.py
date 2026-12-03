@@ -16,7 +16,10 @@ def main() -> int:
     create.add_argument("--title", required=True)
     create.add_argument("--objective", required=True)
     create.add_argument("--source-sha", required=True)
-    create.add_argument("--creator-token", default=os.environ.get("CKNEXUS_EVOLUTION_CREATOR_TOKEN"))
+    create.add_argument(
+        "--creator-token",
+        default=os.environ.get("CKNEXUS_EVOLUTION_CREATOR_TOKEN"),
+    )
     record = commands.add_parser("record", help="record JSON evidence for the current stage")
     record.add_argument("--run-id", required=True)
     record.add_argument("--stage", required=True)
