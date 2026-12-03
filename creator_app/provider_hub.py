@@ -357,13 +357,13 @@ def _validate_anthropic(key: str) -> dict[str, Any]:
                     "models": ["claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"],
                 }
             return {"valid": False, "error": f"HTTP {resp.status}"}
-    except Exception as e:
-        err = str(e)
-        if "401" in err or "authentication" in err.lower():
+    except Exception as exc:
+        status = getattr(exc, "code", None)
+        if status == 401 or status == 403:
             return {"valid": False, "error": "Invalid API key"}
-        if "429" in err or "rate" in err.lower():
+        if status == 429:
             return {"valid": True, "error": "Rate limited (key is valid)"}
-        return {"valid": False, "error": err[:100]}
+        return {"valid": False, "error": "Provider validation unavailable"}
 
 
 def _validate_generic(
@@ -385,13 +385,13 @@ def _validate_generic(
                     models = [m.get("id", "") for m in body.get("data", [])[:10]]
                 return {"valid": True, "models": models}
             return {"valid": False, "error": f"HTTP {resp.status}"}
-    except Exception as e:
-        err = str(e)
-        if "401" in err or "403" in err or "unauthorized" in err.lower():
+    except Exception as exc:
+        status = getattr(exc, "code", None)
+        if status == 401 or status == 403:
             return {"valid": False, "error": "Invalid API key"}
-        if "429" in err:
+        if status == 429:
             return {"valid": True, "error": "Rate limited (key is valid)"}
-        return {"valid": False, "error": err[:100]}
+        return {"valid": False, "error": "Provider validation unavailable"}
 
 
 def validate_provider(slug: str, session_keys: dict[str, str] | None = None) -> dict[str, Any]:
