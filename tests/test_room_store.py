@@ -90,7 +90,3 @@ def test_room_store_ignores_environment_path_override(monkeypatch, tmp_path):
     assert store._path == safe_path
     assert safe_path.exists()
     assert not (tmp_path / "unsafe.sqlite3").exists()
-
-✅ Process 95946 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

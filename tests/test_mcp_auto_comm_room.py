@@ -388,7 +388,3 @@ def test_auto_comm_room_mcp_tools_are_async_wrappers():
     )
     for name in names:
         assert mcp_server.mcp._tool_manager.get_tool(name).is_async is True
-
-✅ Process 95913 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

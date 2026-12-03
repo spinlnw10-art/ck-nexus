@@ -160,7 +160,3 @@ def test_live_window_survives_unavailable_room_store(isolated, monkeypatch):
 def test_live_feed_ignores_environment_path_override(isolated, monkeypatch):
     monkeypatch.setenv("CKNEXUS_LIVE_FEED", str(isolated.parent / "unsafe.jsonl"))
     assert live_feed_path() == isolated / "live.jsonl"
-
-✅ Process 95882 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

@@ -216,7 +216,3 @@ Status: implemented in `creator_app/ai_team/live_room.py` + MCP tools; coordinat
   `ack` through `AgentMessageBus` (room `live-dev`), persisted to the durable room store.
 - MCP tools: `cknexus_live_post`, `cknexus_live_read`, `cknexus_live_window`.
 - Small terminal window: `python scripts/ck-live-window.py [--once] [--interval 2] [--width 72]`.
-
-✅ Process 95818 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

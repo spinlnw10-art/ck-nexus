@@ -1452,7 +1452,7 @@ def cknexus_auto_comm_room(
         "ok": True,
         "room_id": room_id,
         "sender": sender,
-        "participants": sorted(set(internal_targets + charged_external)),
+        "participants": sorted((set(internal_targets + charged_external)) - {sender}),
         "skipped": skipped,
         "responses": responses,
         "response_count": len(responses),

@@ -538,7 +538,3 @@ def reset_live_window_for_tests(window: LiveWindow | None = None) -> None:
         _WINDOW = window
     with _BUS_LOCK:
         _BUS = None
-
-✅ Process 95754 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

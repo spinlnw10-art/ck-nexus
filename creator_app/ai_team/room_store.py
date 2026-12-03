@@ -200,7 +200,3 @@ def reset_room_store_for_tests(store: SqliteRoomStore | None = None) -> None:
     global _STORE
     with _STORE_LOCK:
         _STORE = store
-
-✅ Process 95787 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

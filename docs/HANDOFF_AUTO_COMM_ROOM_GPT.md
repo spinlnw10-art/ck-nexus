@@ -58,7 +58,3 @@ Never edit branch publish/pr-449-workspace-worker. The protected worktree at /wo
 - Do not paste secrets into chat. Use the approved secret store/UI only.
 - Do not change the existing provider credential files as part of this PR.
 - Do not claim merge, deployment, or production readiness.
-
-✅ Process 95851 has finished execution
-
-[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]
