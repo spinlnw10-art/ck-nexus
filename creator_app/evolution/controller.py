@@ -300,18 +300,28 @@ class EvolutionController:
             entry = record["stages"][stage]
             if entry["state"] != "EVIDENCE_RECORDED" or not entry.get("evidence"):
                 raise EvolutionError("current_stage_requires_evidence")
+            stage_index = STAGES.index(stage)
+            for prior_stage in STAGES[:stage_index]:
+                prior_entry = record["stages"].get(prior_stage, {})
+                prior_evidence = prior_entry.get("evidence")
+                if prior_entry.get("state") != "COMPLETE" or not isinstance(
+                    prior_evidence, dict
+                ):
+                    raise EvolutionError("completed_stage_evidence_missing")
+                self._verify_evidence_integrity(prior_evidence)
+                self._validate_stage_result(
+                    prior_stage, prior_evidence.get("result")
+                )
+                if prior_stage == "VERIFY":
+                    self._verify_consumed_verifier_nonce(
+                        connection, run_id, prior_evidence
+                    )
             self._verify_evidence_integrity(entry["evidence"])
             self._validate_stage_result(stage, entry["evidence"].get("result"))
             if stage == "VERIFY":
-                payload = entry["evidence"]["payload"]
-                nonce = payload["attestation"]["claims"]["nonce"]
-                verifier_id = payload["attestation"]["key_id"]
-                nonce_row = connection.execute(
-                    "SELECT run_id, verifier_id FROM evolution_verifier_nonces WHERE nonce = ?",
-                    (nonce,),
-                ).fetchone()
-                if nonce_row != (run_id, verifier_id):
-                    raise EvolutionError("verifier_attestation_replay_record_missing")
+                self._verify_consumed_verifier_nonce(
+                    connection, run_id, entry["evidence"]
+                )
             entry["state"] = "COMPLETE"
             index = STAGES.index(stage)
             if index == len(STAGES) - 1:
@@ -403,6 +413,24 @@ class EvolutionController:
                 raise EvolutionError("current_q10_q16_release_evidence_required")
             if payload.get("release_subject_sha") != payload.get("subject_sha"):
                 raise EvolutionError("release_subject_sha_mismatch")
+
+    @staticmethod
+    def _verify_consumed_verifier_nonce(
+        connection: sqlite3.Connection, run_id: str, evidence: dict[str, Any]
+    ) -> None:
+        payload = evidence.get("payload")
+        attestation = payload.get("attestation") if isinstance(payload, dict) else None
+        claims = attestation.get("claims") if isinstance(attestation, dict) else None
+        nonce = claims.get("nonce") if isinstance(claims, dict) else None
+        verifier_id = attestation.get("key_id") if isinstance(attestation, dict) else None
+        if not isinstance(nonce, str) or not isinstance(verifier_id, str):
+            raise EvolutionError("verifier_attestation_replay_record_missing")
+        nonce_row = connection.execute(
+            "SELECT run_id, verifier_id FROM evolution_verifier_nonces WHERE nonce = ?",
+            (nonce,),
+        ).fetchone()
+        if nonce_row != (run_id, verifier_id):
+            raise EvolutionError("verifier_attestation_replay_record_missing")
 
     def _verify_verifier_attestation(
         self, run_id: str, record: dict[str, Any], payload: dict[str, Any]
