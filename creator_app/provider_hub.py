@@ -317,11 +317,11 @@ def _require_known_validation_url(url: str) -> None:
         raise ValueError("Provider validation URL is not an approved HTTPS endpoint")
 
 
-def _get_key(slug: str) -> str | None:
+def _get_key(slug: str, session_keys: dict[str, str] | None = None) -> str | None:
     ep = next((p for p in PROVIDERS if p.slug == slug), None)
     if not ep:
         return None
-    return os.environ.get(ep.env_key) or None
+    return (session_keys or {}).get(slug) or os.environ.get(ep.env_key) or None
 
 
 def _mask_key(key: str) -> str:
@@ -394,11 +394,11 @@ def _validate_generic(
         return {"valid": False, "error": err[:100]}
 
 
-def validate_provider(slug: str) -> dict[str, Any]:
+def validate_provider(slug: str, session_keys: dict[str, str] | None = None) -> dict[str, Any]:
     ep = next((p for p in PROVIDERS if p.slug == slug), None)
     if not ep:
         return {"valid": False, "error": "Unknown provider"}
-    key = os.environ.get(ep.env_key, "")
+    key = _get_key(slug, session_keys) or ""
     if not key:
         return {"valid": False, "error": "Key not set", "env_key": ep.env_key}
     if ep.is_anthropic:
@@ -410,10 +410,10 @@ def validate_provider(slug: str) -> dict[str, Any]:
     return result
 
 
-def scan_all() -> list[dict[str, Any]]:
+def scan_all(session_keys: dict[str, str] | None = None) -> list[dict[str, Any]]:
     results = []
     for ep in PROVIDERS:
-        key = os.environ.get(ep.env_key, "")
+        key = _get_key(ep.slug, session_keys) or ""
         results.append(
             {
                 "name": ep.name,
@@ -448,10 +448,10 @@ def get_providers_list() -> list[dict[str, Any]]:
     ]
 
 
-def validate_all() -> list[dict[str, Any]]:
+def validate_all(session_keys: dict[str, str] | None = None) -> list[dict[str, Any]]:
     results = []
     for ep in PROVIDERS:
-        key = os.environ.get(ep.env_key, "")
+        key = _get_key(ep.slug, session_keys) or ""
         if not key:
             results.append(
                 {
@@ -478,3 +478,31 @@ def validate_all() -> list[dict[str, Any]]:
             }
         )
     return results
+
+
+def set_provider_key(slug: str, key: str, session_keys: dict[str, str]) -> dict[str, Any]:
+    """Validate a supplied key and keep it in process memory only."""
+    ep = next((provider for provider in PROVIDERS if provider.slug == slug), None)
+    candidate = key.strip()
+    if ep is None:
+        return {"success": False, "error": "Unknown provider"}
+    if not candidate or len(candidate) > 4096 or any(ord(ch) < 32 for ch in candidate):
+        return {"success": False, "error": "Invalid key format"}
+    if ep.is_anthropic:
+        result = _validate_anthropic(candidate)
+    else:
+        result = _validate_generic(candidate, ep.validate_url, ep.header_format, ep.header_key)
+    if not result.get("valid"):
+        return {"success": False, "error": result.get("error", "Provider rejected the key")}
+    session_keys[slug] = candidate
+    return {
+        "success": True,
+        "valid": True,
+        "key_preview": _mask_key(candidate),
+        "storage": "memory_only",
+        "runtime_ready": False,
+        "message": (
+            "Key verified for this session; non-OpenAI providers are not yet "
+            "wired to the model runtime."
+        ),
+    }
