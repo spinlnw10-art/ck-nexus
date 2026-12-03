@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
+import uuid
 from pathlib import Path
 
 from creator_app.capability_fabric.catalog import CapabilityCatalog
 from creator_app.control_plane.orchestrator import ControlPlaneOrchestrator
+from creator_app.control_plane.task_store import TaskStore, default_task_database_path
 from creator_app.global_knowledge.ebook_store import EbookKnowledgeStore
 from creator_app.n8n_intelligence.learning import AgentLearningMemory
 
@@ -32,10 +35,7 @@ class BrainRuntime:
         self.journal_path = Path(
             journal_path or os.getenv("CKNEXUS_BRAIN_DB", self.root / ".state" / "brain.sqlite3")
         )
-        self.task_db_path = Path(
-            task_db_path
-            or os.getenv("CKNEXUS_TASK_DB", self.root / ".state" / "control-plane.sqlite3")
-        )
+        self.task_db_path = Path(task_db_path or default_task_database_path(self.root))
         self.knowledge_db_path = Path(
             knowledge_db_path
             or os.getenv("CKNEXUS_EBOOK_DB", "/var/lib/cknexus-knowledge/ebooks.sqlite3")
@@ -150,8 +150,16 @@ class BrainRuntime:
             "release_evidence": False,
         }
 
-    async def dispatch(self, request: str, *, priority=2, context="", max_repair_cycles=2):
-        # Run the bounded role graph; role output is advisory, never a code mutation.
+    async def dispatch(
+        self,
+        request: str,
+        *,
+        priority=2,
+        context="",
+        max_repair_cycles=2,
+        job_id: str | None = None,
+    ):
+        """Run a role graph with SQLite checkpoints and explicit restart recovery."""
         if not isinstance(request, str) or not request.strip() or len(request) > 20000:
             raise ValueError("request must be non-empty and at most 20000 characters")
         if priority not in {1, 2, 3}:
@@ -162,21 +170,168 @@ class BrainRuntime:
             or not 0 <= max_repair_cycles <= 5
         ):
             raise ValueError("max_repair_cycles must be between 0 and 5")
-        graph = self.orchestrator.plan(request, priority=priority, context=context)
-        result = await self.orchestrator.dispatch(
-            graph,
-            max_repair_cycles=max_repair_cycles,
-        )
-        return {
-            "plan": graph.as_dict(),
-            "results": result.results,
-            "execution_state": result.execution_state.value,
-            "execution_mode": "AI_ROLE_ANALYSIS",
-            "code_mutation_performed": False,
-            "external_mutation_authorized": False,
-            "production_status": "NO-GO",
-            "release_evidence": False,
-        }
+        if job_id is not None and (
+            not isinstance(job_id, str) or not job_id.strip() or len(job_id) > 128
+        ):
+            raise ValueError("job_id must be a non-empty string of at most 128 characters")
+
+        store = TaskStore(self.task_db_path)
+        job_id = job_id or str(uuid.uuid4())
+        existing = store.get(job_id)
+        resumed = existing is not None
+        if existing is None:
+            store.enqueue(
+                job_id,
+                {
+                    "kind": "brain_dispatch",
+                    "request": request,
+                    "priority": priority,
+                    "context": context,
+                    "max_repair_cycles": max_repair_cycles,
+                },
+            )
+        else:
+            saved_payload = json.loads(existing.get("payload_json") or "{}")
+            if saved_payload.get("kind") != "brain_dispatch":
+                raise ValueError("job_id belongs to a different task type")
+            if existing["state"] == "completed":
+                saved = json.loads(existing.get("result_json") or "{}")
+                return {**saved, "job_id": job_id, "resumed": True, "persisted": True}
+            if existing["state"] == "running":
+                store.requeue_expired(max_attempts=3)
+                existing = store.get(job_id)
+                if existing is not None and existing["state"] == "running":
+                    raise ValueError(
+                        "job is still leased by an active worker; retry after its lease expires"
+                    )
+            elif existing["state"] == "failed":
+                if not store.requeue_failed(job_id, max_attempts=3):
+                    raise ValueError("job retry budget exhausted; create a new job")
+                existing = store.get(job_id)
+            if existing is not None and existing["state"] == "queued":
+                payload = saved_payload
+                request = payload["request"]
+                priority = payload["priority"]
+                context = payload.get("context", "")
+                max_repair_cycles = payload["max_repair_cycles"]
+
+        worker_id = f"brain-runtime-{uuid.uuid4().hex}"
+        claimed = store.claim_next(worker_id, lease_seconds=300, job_id=job_id)
+        if claimed is None:
+            raise ValueError("job could not be claimed from the durable queue")
+        lease_token = claimed["lease_token"]
+        try:
+            checkpoint = json.loads(claimed.get("checkpoint_json") or "{}")
+            prior_results = checkpoint.get("results", {})
+            if not isinstance(prior_results, dict):
+                prior_results = {}
+            graph = self.orchestrator.plan(request, priority=priority, context=context)
+            store.save_checkpoint(
+                job_id,
+                {
+                    "state": "dispatching",
+                    "results": {
+                        key: value
+                        for key, value in prior_results.items()
+                        if isinstance(value, dict) and value.get("state") == "completed"
+                    },
+                    "completed_node_ids": [
+                        key
+                        for key, value in prior_results.items()
+                        if isinstance(value, dict) and value.get("state") == "completed"
+                    ],
+                },
+                worker_id=worker_id,
+                lease_token=lease_token,
+            )
+
+            def persist_progress(results):
+                completed = {
+                    key: value
+                    for key, value in results.items()
+                    if isinstance(value, dict) and value.get("state") == "completed"
+                }
+                store.save_checkpoint(
+                    job_id,
+                    {
+                        "state": "dispatching",
+                        "results": completed,
+                        "completed_node_ids": sorted(completed),
+                    },
+                    worker_id=worker_id,
+                    lease_token=lease_token,
+                )
+
+            result = await self.orchestrator.dispatch(
+                graph,
+                max_repair_cycles=max_repair_cycles,
+                initial_results=prior_results,
+                progress_callback=persist_progress,
+            )
+            response = {
+                "plan": graph.as_dict(),
+                "results": result.results,
+                "execution_state": result.execution_state.value,
+                "execution_mode": "AI_ROLE_ANALYSIS",
+                "code_mutation_performed": False,
+                "external_mutation_authorized": False,
+                "production_status": "NO-GO",
+                "release_evidence": False,
+                "job_id": job_id,
+                "resumed": resumed,
+                "persisted": True,
+            }
+            store.save_checkpoint(
+                job_id,
+                {
+                    "state": (
+                        "completed" if result.execution_state.value == "COMPLETED" else "failed"
+                    ),
+                    "results": {
+                        key: value
+                        for key, value in result.results.items()
+                        if isinstance(value, dict) and value.get("state") == "completed"
+                    },
+                    "completed_node_ids": sorted(
+                        key
+                        for key, value in result.results.items()
+                        if isinstance(value, dict) and value.get("state") == "completed"
+                    ),
+                },
+                worker_id=worker_id,
+                lease_token=lease_token,
+            )
+            store.finish(
+                job_id,
+                success=result.execution_state.value == "COMPLETED",
+                result=response,
+                error=(
+                    None
+                    if result.execution_state.value == "COMPLETED"
+                    else "one or more workflow stages failed"
+                ),
+                worker_id=worker_id,
+                lease_token=lease_token,
+            )
+            return response
+        except Exception as exc:
+            import contextlib
+
+            with contextlib.suppress(ValueError, sqlite3.Error):
+                store.finish(
+                    job_id,
+                    success=False,
+                    error=f"dispatch interrupted: {type(exc).__name__}",
+                    result={
+                        "job_id": job_id,
+                        "execution_state": "FAILED",
+                        "external_mutation_authorized": False,
+                        "production_status": "NO-GO",
+                    },
+                    worker_id=worker_id,
+                    lease_token=lease_token,
+                )
+            raise
 
     def learning_context(self, task):
         return AgentLearningMemory(self.evidence_dir, max_records=20).context_for(task)

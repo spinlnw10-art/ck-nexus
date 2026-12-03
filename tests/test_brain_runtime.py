@@ -10,7 +10,7 @@ from creator_app.brain import BrainJournal, BrainRuntime
 
 def _root(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
-    (root / "config").mkdir(parents=True)
+    (root / "config").mkdir(parents=True, exist_ok=True)
     payload = {
         "schema_version": "1.0.0",
         "artifacts": [
@@ -127,16 +127,23 @@ async def test_brain_dispatch_invokes_role_graph_without_claiming_code_mutation(
         def __init__(self):
             self.request = None
             self.repair_cycles = None
+            self.initial_results = None
 
         def plan(self, request, *, priority, context):
             self.request = (request, priority, context)
             return FakeGraph()
 
-        async def dispatch(self, graph, *, max_repair_cycles):
+        async def dispatch(
+            self, graph, *, max_repair_cycles, initial_results=None, progress_callback=None
+        ):
             self.repair_cycles = max_repair_cycles
+            self.initial_results = initial_results or {}
+            results = {"research": {"state": "completed"}}
+            if progress_callback is not None:
+                progress_callback(results)
             return SimpleNamespace(
                 execution_state=SimpleNamespace(value="COMPLETED"),
-                results={"research": {"state": "completed"}},
+                results=results,
             )
 
     orchestrator = FakeOrchestrator()
@@ -161,6 +168,8 @@ async def test_brain_dispatch_invokes_role_graph_without_claiming_code_mutation(
     )
     assert orchestrator.repair_cycles == 3
     assert result["execution_state"] == "COMPLETED"
+    assert result["persisted"] is True and result["job_id"]
+    assert orchestrator.initial_results == {}
     assert result["execution_mode"] == "AI_ROLE_ANALYSIS"
     assert result["code_mutation_performed"] is False
     assert result["external_mutation_authorized"] is False
@@ -180,3 +189,119 @@ def test_brain_dispatch_rejects_unbounded_repair_cycles(tmp_path, cycles):
         import asyncio
 
         asyncio.run(brain.dispatch("route task", max_repair_cycles=cycles))
+
+
+@pytest.mark.asyncio
+async def test_brain_dispatch_loads_completed_result_from_sqlite_after_runtime_restart(tmp_path):
+    from types import SimpleNamespace
+
+    class FakeGraph:
+        def as_dict(self):
+            return {"nodes": [{"node_id": "research"}]}
+
+    class FakeOrchestrator:
+        def __init__(self):
+            self.dispatch_calls = 0
+
+        def plan(self, request, *, priority, context):
+            return FakeGraph()
+
+        async def dispatch(
+            self, graph, *, max_repair_cycles, initial_results=None, progress_callback=None
+        ):
+            self.dispatch_calls += 1
+            return SimpleNamespace(
+                execution_state=SimpleNamespace(value="COMPLETED"),
+                results={"research": {"state": "completed", "result": {"answer": "saved"}}},
+            )
+
+    db = tmp_path / "shared.sqlite3"
+    first_orchestrator = FakeOrchestrator()
+    first = BrainRuntime(
+        root=_root(tmp_path),
+        task_db_path=db,
+        orchestrator=first_orchestrator,
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+    )
+    initial = await first.dispatch("persist and recover")
+    assert initial["execution_state"] == "COMPLETED"
+
+    restarted_orchestrator = FakeOrchestrator()
+    restarted = BrainRuntime(
+        root=_root(tmp_path),
+        task_db_path=db,
+        orchestrator=restarted_orchestrator,
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+    )
+    recovered = await restarted.dispatch("this request is ignored", job_id=initial["job_id"])
+    assert recovered["job_id"] == initial["job_id"]
+    assert recovered["results"]["research"]["result"]["answer"] == "saved"
+    assert restarted_orchestrator.dispatch_calls == 0
+
+
+@pytest.mark.asyncio
+async def test_brain_dispatch_resumes_from_completed_checkpoint_after_expired_lease(tmp_path):
+    import sqlite3
+    from types import SimpleNamespace
+
+    class FakeGraph:
+        def as_dict(self):
+            return {"nodes": [{"node_id": "research"}, {"node_id": "implementation"}]}
+
+    class CrashingOrchestrator:
+        def plan(self, request, *, priority, context):
+            return FakeGraph()
+
+        async def dispatch(
+            self, graph, *, max_repair_cycles, initial_results=None, progress_callback=None
+        ):
+            progress_callback({"research": {"state": "completed", "result": {"note": "saved"}}})
+            raise SystemExit("simulated process termination")
+
+    db = tmp_path / "resume.sqlite3"
+    interrupted = BrainRuntime(
+        root=_root(tmp_path),
+        task_db_path=db,
+        orchestrator=CrashingOrchestrator(),
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+    )
+    with pytest.raises(SystemExit, match="simulated process termination"):
+        await interrupted.dispatch("resume interrupted workflow")
+
+    with sqlite3.connect(db) as connection:
+        connection.execute("UPDATE control_plane_tasks SET lease_until=0 WHERE state='running'")
+
+    class ResumingOrchestrator:
+        def __init__(self):
+            self.initial_results = None
+
+        def plan(self, request, *, priority, context):
+            return FakeGraph()
+
+        async def dispatch(
+            self, graph, *, max_repair_cycles, initial_results=None, progress_callback=None
+        ):
+            self.initial_results = initial_results or {}
+            assert "research" in self.initial_results
+            results = {
+                **self.initial_results,
+                "implementation": {"state": "completed", "result": {"note": "resumed"}},
+            }
+            progress_callback(results)
+            return SimpleNamespace(
+                execution_state=SimpleNamespace(value="COMPLETED"), results=results
+            )
+
+    resuming_orchestrator = ResumingOrchestrator()
+    restarted = BrainRuntime(
+        root=_root(tmp_path),
+        task_db_path=db,
+        orchestrator=resuming_orchestrator,
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+    )
+    with sqlite3.connect(db) as connection:
+        saved_job_id = connection.execute("SELECT job_id FROM control_plane_tasks").fetchone()[0]
+    recovered = await restarted.dispatch("ignored after resume", job_id=saved_job_id)
+    assert recovered["execution_state"] == "COMPLETED"
+    assert resuming_orchestrator.initial_results["research"]["result"]["note"] == "saved"
+    assert recovered["results"]["implementation"]["result"]["note"] == "resumed"

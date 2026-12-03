@@ -36,7 +36,7 @@ from creator_app.capability_fabric.catalog import (
     CapabilityCatalog,
 )
 from creator_app.control_plane import ControlPlaneOrchestrator
-from creator_app.control_plane.task_store import TaskStore
+from creator_app.control_plane.task_store import TaskStore, default_task_database_path
 from creator_app.control_plane.verification import ControlPlaneVerifier
 from creator_app.control_plane.worker import RepairWorker
 from creator_app.core.self_capability_manager import (
@@ -79,17 +79,7 @@ _SENSITIVE_KEY_TERMS = frozenset(
 
 
 def _task_store_path() -> Path:
-    configured = os.getenv("CKNEXUS_TASK_DB", "").strip()
-    if configured:
-        return Path(configured).expanduser()
-    home = Path(os.path.expanduser("~"))
-    working_dir = Path.cwd().resolve()
-    if (
-        working_dir == Path("/opt/cknexus-mcp")
-        or Path("/opt/cknexus-mcp").resolve() in working_dir.parents
-    ):
-        return Path("/opt/cknexus-mcp/.state/control-plane.sqlite3")
-    return home / ".local" / "state" / "cknexus" / "control-plane.sqlite3"
+    return default_task_database_path(Path(__file__).resolve().parents[2])
 
 
 def get_task_store() -> TaskStore:
@@ -1128,6 +1118,7 @@ async def cknexus_brain_dispatch(
     priority: int = 2,
     context: str = "",
     max_repair_cycles: int = 2,
+    job_id: str = "",
 ) -> dict[str, Any]:
     # Execute the bounded AI role graph; repository files remain read-only.
     try:
@@ -1136,6 +1127,7 @@ async def cknexus_brain_dispatch(
             priority=priority,
             context=context,
             max_repair_cycles=max_repair_cycles,
+            job_id=job_id or None,
         )
     except ValueError as exc:
         return _task_result_error("INVALID_BRAIN_DISPATCH", str(exc))

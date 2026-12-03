@@ -225,3 +225,43 @@ def test_has_open_tasks_tracks_queued_and_running_states(tmp_path: Path):
         lease_token=claimed["lease_token"],
     )
     assert store.has_open_tasks() is False
+
+
+def test_failed_job_can_be_explicitly_resumed_with_bounded_attempts(tmp_path):
+    store = TaskStore(tmp_path / "tasks.sqlite3")
+    store.enqueue("retry-me", {"description": "resume a failed run"})
+    claimed = store.claim_next("worker-a", lease_seconds=60)
+    assert claimed is not None
+    store.finish(
+        "retry-me",
+        success=False,
+        error="simulated failure",
+        worker_id="worker-a",
+        lease_token=claimed["lease_token"],
+    )
+    assert store.requeue_failed("retry-me", max_attempts=3) is True
+    assert store.get("retry-me")["state"] == "queued"
+    claimed_again = store.claim_next("worker-b", lease_seconds=60)
+    assert claimed_again is not None
+    assert claimed_again["attempts"] == 2
+
+
+def test_task_store_adds_its_table_without_removing_existing_application_tables(tmp_path):
+    db_path = tmp_path / "shared.sqlite3"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE creator_runs (id TEXT PRIMARY KEY, content TEXT)")
+        connection.execute("INSERT INTO creator_runs VALUES ('existing-run', 'keep-this-row')")
+
+    store = TaskStore(db_path)
+    store.enqueue("new-task", {"description": "additive schema migration"})
+
+    with sqlite3.connect(db_path) as connection:
+        existing = connection.execute(
+            "SELECT content FROM creator_runs WHERE id='existing-run'"
+        ).fetchone()
+        task_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name='control_plane_tasks'"
+        ).fetchone()
+    assert existing == ("keep-this-row",)
+    assert task_table == ("control_plane_tasks",)
+    assert store.get("new-task")["state"] == "queued"

@@ -177,6 +177,7 @@ def test_dispatch_retries_failed_implementation_before_unblocking_checks() -> No
 
 def test_dispatch_does_not_report_failed_status_as_completed() -> None:
     graph = ControlPlaneOrchestrator().plan("do not trust transport success")
+
     async def run():
         return await ControlPlaneOrchestrator().dispatch(
             graph,
@@ -193,3 +194,35 @@ def test_dispatch_does_not_report_failed_status_as_completed() -> None:
     assert result.execution_state is ExecutionState.FAILED
     assert result.results["task-03-verification"]["state"] == "failed"
     assert result.results["task-03-verification"]["error"] == "check failed"
+
+
+def test_dispatch_resumes_completed_nodes_from_persisted_results() -> None:
+    graph = ControlPlaneOrchestrator().plan("resume workflow")
+    events: list[str] = []
+    checkpoints: list[dict[str, dict[str, object]]] = []
+    prior = {
+        "task-01-research": {
+            "state": "completed",
+            "result": {"summary": "already researched"},
+        }
+    }
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: events.append("research"),
+                "implementation": lambda _node: events.append("implementation") or "implemented",
+                "verification": lambda _node: events.append("verification") or "verified",
+                "security": lambda _node: events.append("security") or "reviewed",
+            },
+            initial_results=prior,
+            progress_callback=lambda results: checkpoints.append(results),
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert "research" not in events
+    assert set(events) == {"implementation", "verification", "security"}
+    assert result.results["task-01-research"]["result"]["summary"] == "already researched"
+    assert checkpoints and checkpoints[-1]["task-04-security"]["state"] == "completed"

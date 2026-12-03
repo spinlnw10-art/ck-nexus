@@ -4,12 +4,22 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import secrets
 import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+
+
+def default_task_database_path(root: str | Path | None = None) -> Path:
+    """Resolve the shared CK-NEXUS SQLite file used by BrainRuntime and MCP."""
+    configured = os.getenv("CKNEXUS_TASK_DB", "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    repository = Path(root).resolve() if root is not None else Path(__file__).resolve().parents[2]
+    return repository / "data" / "cknexus.db"
 
 
 class TaskStore:
@@ -244,6 +254,20 @@ class TaskStore:
             )
             connection.commit()
             return cursor.rowcount
+
+    def requeue_failed(self, job_id: str, *, max_attempts: int = 3) -> bool:
+        """Explicitly resume a failed job without exceeding its retry budget."""
+        if not 1 <= max_attempts <= 10:
+            raise ValueError("max_attempts must be between 1 and 10")
+        now = time.time()
+        with closing(self._connect()) as connection:
+            cursor = connection.execute(
+                "UPDATE control_plane_tasks SET state='queued', worker_id=NULL, "
+                "lease_until=NULL, lease_token=NULL, error_text=NULL, updated_at=? "
+                "WHERE job_id=? AND state='failed' AND attempts<?",
+                (now, job_id, max_attempts),
+            )
+        return cursor.rowcount == 1
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         with closing(self._connect()) as connection:
