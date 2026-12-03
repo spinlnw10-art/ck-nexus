@@ -56,3 +56,36 @@ async def test_openai_adapter_uses_broker_without_exposing_key() -> None:
     assert result == "provider result"
     assert captured["api_key"] == "sk-provider-secret"
     assert "sk-provider-secret" not in repr(adapter.__dict__)
+
+@pytest.mark.asyncio
+async def test_ollama_adapter_bounds_generation_and_model_residency():
+    import json
+
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return json.dumps({"message": {"content": "local result"}}).encode()
+
+    def opener(request, timeout):
+        captured["payload"] = json.loads(request.data)
+        captured["timeout"] = timeout
+        return Response()
+
+    adapter = OllamaProviderAdapter(
+        base_url="http://127.0.0.1:11435",
+        model="qwen2.5-coder:1.5b",
+        enabled=True,
+        timeout_seconds=90,
+        opener=opener,
+    )
+    assert await adapter.invoke("prompt") == "local result"
+    assert captured["payload"]["options"]["num_predict"] == 256
+    assert captured["payload"]["keep_alive"] == "60s"
+    assert captured["timeout"] == 90
