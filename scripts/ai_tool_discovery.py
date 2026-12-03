@@ -31,9 +31,9 @@ def _kind_for(title: str, snippet: str) -> ToolKind:
     # Classify from the candidate's own title/snippet only; the search query is
     # provenance (source_query) and must not drive the kind.
     text = f"{title} {snippet}".casefold()
-    if "mcp" in text or "model context protocol" in text:
+    if re.search(r"\bmcp\b", text) or "model context protocol" in text:
         return ToolKind.MCP
-    if "sdk" in text:
+    if re.search(r"\bsdk\b", text):
         return ToolKind.SDK
     # Match abbreviated type names as complete tokens so "Capital" does not
     # accidentally classify as API.
@@ -41,7 +41,7 @@ def _kind_for(title: str, snippet: str) -> ToolKind:
         return ToolKind.API
     if "dataset" in text or "open data" in text:
         return ToolKind.DATA_SOURCE
-    if "cli" in text or "command line" in text:
+    if re.search(r"\bcli\b", text) or "command line" in text:
         return ToolKind.CLI
     return ToolKind.UNKNOWN
 
@@ -138,7 +138,7 @@ async def _run(args: argparse.Namespace) -> int:
         args.query, adapter, max_queries=args.max_queries, per_query=args.per_query
     )
     print(json.dumps(result, indent=2, sort_keys=True))
-    return 0 if result["candidate_count"] else 1
+    return 0  # Empty discovery is a valid observation; provider failures remain in the report.
 
 
 def main() -> int:

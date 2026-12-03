@@ -55,12 +55,12 @@ On every task, classify the work and invoke the relevant available specialist/ag
 - Do not assume every AI model or remote chat reads repository instructions. These rules apply when the agent has loaded this repository context; connection-wide enforcement requires each client to load this file or receive equivalent system policy.
 
 ## Definition of complete
-A task is complete only when:
-- requested behavior is implemented in the intended runtime;
-- relevant tests and real-path checks pass; if an external blocker prevents a check, record the work as blocked rather than complete;
-- independent verification has examined the change;
-- evidence is current and tied to the exact source revision;
-- docs/task status match reality.
+A task is complete only when its requested deliverable is produced and independently verified:
+- For tasks requesting runtime behavior: the behavior is implemented in the intended runtime, and relevant tests plus real-path checks pass. If an external blocker prevents a check, record that runtime portion as blocked rather than complete.
+- For research-only, audit-only, planning, or documentation tasks: a complete, source-backed report or requested artifact is sufficient; do not require an implementation or runtime check outside the task scope.
+- Independent verification has examined the result.
+- Evidence is current and tied to the exact source revision or source set.
+- Docs/task status match reality.
 
 ## Ubuntu developer VM access
 - The Ubuntu 24.04 development VM is named `ck-nexus-ubuntu` on the connected host.

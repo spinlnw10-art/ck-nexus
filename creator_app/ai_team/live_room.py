@@ -26,9 +26,9 @@ from typing import Any
 from uuid import uuid4
 
 LIVE_FEED_ENV = "CKNEXUS_LIVE_FEED"
-LIVE_FEED_DEFAULT = str(Path(tempfile.gettempdir()) / "cknexus_live_feed.jsonl")
-LIVE_ROOT_ENV = "CKNEXUS_ROOM_DB_ROOT"
+LIVE_FEED_DEFAULT = "cknexus_live_feed.jsonl"
 LIVE_ROOT_DEFAULT = tempfile.gettempdir()
+_LIVE_FEED_FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.jsonl\Z")
 LIVE_LANE_OWNERS_ENV = "CKNEXUS_LIVE_LANE_OWNERS"
 LIVE_ROOM_ID = "live-dev"
 LIVE_AGENTS = ("buffy", "gpt")
@@ -75,14 +75,10 @@ LANE_NEXT_STEPS: dict[str, str] = {
 
 
 def _confined_feed_path(candidate: str | Path) -> Path:
-    root_value = os.getenv(LIVE_ROOT_ENV, "").strip() or LIVE_ROOT_DEFAULT
-    root = Path(root_value).expanduser().resolve()
-    resolved = Path(candidate).expanduser().resolve()
-    try:
-        resolved.relative_to(root)
-    except ValueError as exc:
-        raise ValueError(f"Live feed path must be within {root}") from exc
-    return resolved
+    filename = str(candidate)
+    if not _LIVE_FEED_FILENAME_RE.fullmatch(filename):
+        raise ValueError("Live feed path must be a simple .jsonl filename")
+    return Path(LIVE_ROOT_DEFAULT).resolve() / filename
 
 
 def live_feed_path() -> Path:

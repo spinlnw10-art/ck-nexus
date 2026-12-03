@@ -32,6 +32,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: .venv/bin/python scripts/ai_github_harvester.py
       - name: Discover public MCP/API/SDK candidates through SearXNG
+        continue-on-error: true
         if: ${{ vars.CKNEXUS_SEARXNG_URL != '' }}
         env:
           CKNEXUS_SEARXNG_URL: ${{ vars.CKNEXUS_SEARXNG_URL }}

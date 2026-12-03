@@ -5,7 +5,7 @@ from creator_app.global_knowledge.connectors.searxng import (
     SearxngSearchResult,
     SearxngStatus,
 )
-from scripts.ai_tool_discovery import collect_candidates
+from scripts.ai_tool_discovery import _kind_for, collect_candidates
 
 
 class FakeSearxng:
@@ -61,3 +61,33 @@ def test_tool_discovery_records_provider_failure_without_promoting():
     assert result["candidate_count"] == 0
     assert len(result["provider_failures"]) == 2
     assert result["execution_authorized"] is False
+
+
+
+def test_abbreviated_tool_kinds_require_complete_tokens():
+    from creator_app.global_knowledge.tool_discovery import ToolKind
+
+    assert _kind_for("HTTP client library", "general purpose") is ToolKind.UNKNOWN
+    assert _kind_for("MCP registry", "server catalog") is ToolKind.MCP
+    assert _kind_for("SDK examples", "integration kit") is ToolKind.SDK
+    assert _kind_for("Command line tools", "CLI utility") is ToolKind.CLI
+
+
+
+def test_empty_discovery_is_a_nonblocking_observation(monkeypatch, capsys):
+    import argparse
+    import asyncio
+
+    from scripts import ai_tool_discovery
+
+    class EmptySearxng:
+        async def search(self, query: str):
+            return SearxngSearchResult(
+                status=SearxngStatus.PROVIDER_ERROR, hits=(), reason="provider unavailable"
+            )
+
+    monkeypatch.setenv("CKNEXUS_SEARXNG_URL", "http://127.0.0.1:8888")
+    monkeypatch.setattr(ai_tool_discovery, "SearxngDiscoveryAdapter", lambda config: EmptySearxng())
+    args = argparse.Namespace(searxng_url=None, query="test query", max_queries=1, per_query=5)
+    assert asyncio.run(ai_tool_discovery._run(args)) == 0
+    assert '"candidate_count": 0' in capsys.readouterr().out

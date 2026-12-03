@@ -17,7 +17,9 @@ Defaults:
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -192,19 +194,43 @@ def _auto_comm_persist(store: Any) -> Any:
     return _persist
 
 
-def _auto_comm_room_messages(room_id: str, store: Any, *buses: Any) -> tuple[Any, ...]:
-    """Store-first room history with an in-memory bus fallback."""
+def _auto_comm_room_messages(
+    room_id: str, store: Any, *buses: Any, limit: int | None = None
+) -> tuple[Any, ...]:
+    """Merge durable and in-memory histories, preferring durable duplicates."""
+    sources: list[tuple[Any, ...]] = []
     if store is not None:
         with contextlib.suppress(Exception):
-            stored = store.history(room_id)
-            if stored:
-                return stored
-    collected: list[Any] = []
+            stored = (
+                store.history(room_id, limit=limit)
+                if limit is not None
+                else store.history(room_id)
+            )
+            sources.append(tuple(stored))
     for bus in buses:
         if bus is None:
             continue
-        collected.extend(bus.history(conversation_id=room_id))
-    return tuple(collected)
+        with contextlib.suppress(Exception):
+            history = tuple(bus.history(conversation_id=room_id))
+            sources.append(history[-limit:] if limit is not None else history)
+    collected: list[Any] = []
+    seen: set[str] = set()
+    for source in sources:
+        for message in source:
+            message_id = getattr(message, "message_id", None)
+            if isinstance(message_id, str) and message_id:
+                if message_id in seen:
+                    continue
+                seen.add(message_id)
+            collected.append(message)
+    ordered = sorted(
+        collected,
+        key=lambda item: (
+            str(getattr(item, "created_at", "")),
+            str(getattr(item, "message_id", "")),
+        ),
+    )
+    return tuple(ordered[-limit:] if limit is not None else ordered)
 
 
 def _auto_comm_external_bus() -> Any:
@@ -1262,7 +1288,6 @@ def cknexus_brain_journal_summary() -> dict[str, Any]:
     return get_brain_runtime().journal_summary()
 
 
-@mcp.tool()
 def cknexus_auto_comm_room(
     room_id: str = "",
     participants: list[str] | None = None,
@@ -1343,7 +1368,12 @@ def cknexus_auto_comm_room(
 
     # Default to all registered agents when no participants are supplied.
     if not cleaned_participants:
-        cleaned_participants = sorted(internal_registered | external_registered)
+        cleaned_participants = sorted((internal_registered | external_registered) - {sender})
+    if len(set(cleaned_participants)) > _AUTO_COMM_ROOM_MAX_PARTICIPANTS:
+        return _task_result_error(
+            "INVALID_INPUT",
+            f"resolved participants exceeds {_AUTO_COMM_ROOM_MAX_PARTICIPANTS}",
+        )
 
     internal_targets: list[str] = []
     external_targets: list[str] = []
@@ -1374,6 +1404,11 @@ def cknexus_auto_comm_room(
             "NO_AVAILABLE_PARTICIPANTS", "no registered or admitted participants available"
         )
 
+    bus_idempotency_key = (
+        hashlib.sha256(f"{room_id}{chr(0)}{idempotency_key}".encode()).hexdigest()
+        if idempotency_key
+        else None
+    )
     with _AUTO_COMM_ROOM_LOCK:
         responses: list[dict[str, Any]] = []
         for bus, targets in (
@@ -1383,16 +1418,13 @@ def cknexus_auto_comm_room(
             if bus is None:
                 continue
             for pid in targets:
-                if pid == sender:
-                    skipped.append(pid)
-                    continue
                 try:
                     message = bus.request(
                         sender=sender,
                         recipient=pid,
                         content=content,
                         conversation_id=room_id,
-                        idempotency_key=idempotency_key or None,
+                        idempotency_key=bus_idempotency_key,
                     )
                     responses.append(
                         {
@@ -1432,7 +1464,6 @@ def cknexus_auto_comm_room(
     }
 
 
-@mcp.tool()
 def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
     """Return redacted history for one auto-communication room (read-only)."""
     try:
@@ -1445,7 +1476,7 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
 
     messages: list[dict[str, Any]] = []
     source_messages = _auto_comm_room_messages(
-        room_id, _auto_comm_room_store(), internal_bus, external_bus
+        room_id, _auto_comm_room_store(), internal_bus, external_bus, limit=100
     )
     for message in source_messages:
         messages.append(
@@ -1461,8 +1492,6 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
                 "created_at": message.created_at,
             }
         )
-
-    messages = messages[-100:]
 
     return {
         "ok": True,
@@ -1532,7 +1561,6 @@ def _auto_comm_consensus(
     return len(participants) >= 2, participants
 
 
-@mcp.tool()
 def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
     """Analyze a room for conflicts/consensus (heuristic, read-only)."""
     try:
@@ -1573,7 +1601,6 @@ def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
     }
 
 
-@mcp.tool()
 def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
     """Summarize a room (heuristic, read-only)."""
     analysis = cknexus_auto_comm_room_analyze(room_id)
@@ -1590,6 +1617,43 @@ def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
         f"consensus={analysis['consensus']}."
     )
     return {**analysis, "summary": summary}
+
+
+@mcp.tool(name="cknexus_auto_comm_room")
+async def _cknexus_auto_comm_room_tool(
+    room_id: str = "",
+    participants: list[str] | None = None,
+    content: str = "",
+    sender: str = "gpt_commander",
+    idempotency_key: str = "",
+) -> dict[str, Any]:
+    """Run the bounded room broadcast outside the MCP event loop."""
+    return await asyncio.to_thread(
+        cknexus_auto_comm_room,
+        room_id=room_id,
+        participants=participants,
+        content=content,
+        sender=sender,
+        idempotency_key=idempotency_key,
+    )
+
+
+@mcp.tool(name="cknexus_auto_comm_room_status")
+async def _cknexus_auto_comm_room_status_tool(room_id: str) -> dict[str, Any]:
+    """Read bounded room status outside the MCP event loop."""
+    return await asyncio.to_thread(cknexus_auto_comm_room_status, room_id)
+
+
+@mcp.tool(name="cknexus_auto_comm_room_analyze")
+async def _cknexus_auto_comm_room_analyze_tool(room_id: str) -> dict[str, Any]:
+    """Analyze room history outside the MCP event loop."""
+    return await asyncio.to_thread(cknexus_auto_comm_room_analyze, room_id)
+
+
+@mcp.tool(name="cknexus_auto_comm_room_summary")
+async def _cknexus_auto_comm_room_summary_tool(room_id: str) -> dict[str, Any]:
+    """Summarize room history outside the MCP event loop."""
+    return await asyncio.to_thread(cknexus_auto_comm_room_summary, room_id)
 
 
 @mcp.tool()

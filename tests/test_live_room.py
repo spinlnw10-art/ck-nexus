@@ -22,9 +22,8 @@ from creator_app.ai_team.live_room import (
 
 @pytest.fixture()
 def isolated(monkeypatch, tmp_path):
-    monkeypatch.setenv("CKNEXUS_ROOM_DB_ROOT", str(tmp_path))
-    monkeypatch.setenv("CKNEXUS_LIVE_FEED", str(tmp_path / "live.jsonl"))
-    monkeypatch.setenv("CKNEXUS_ROOM_DB", str(tmp_path / "rooms.sqlite3"))
+    monkeypatch.setattr(live_room, "LIVE_ROOT_DEFAULT", str(tmp_path))
+    monkeypatch.setenv("CKNEXUS_LIVE_FEED", "live.jsonl")
     monkeypatch.delenv("CKNEXUS_LIVE_LANE_OWNERS", raising=False)
     reset_live_window_for_tests(None)
     yield tmp_path
@@ -56,6 +55,8 @@ def test_live_feed_is_visible_from_another_process(isolated):
 
     script = (
         "import json, sys\n"
+        "from creator_app.ai_team import live_room\n"
+        f"live_room.LIVE_ROOT_DEFAULT = {str(isolated)!r}\n"
         "from creator_app.ai_team.live_room import LiveFeed\n"
         "events = LiveFeed().events()\n"
         "print(json.dumps([[e.agent, e.task, e.seq] for e in events]))\n"
@@ -131,7 +132,7 @@ def test_events_since_seq_filters(isolated):
 
 def test_live_feed_path_must_stay_inside_root(isolated):
     assert live_feed_path().parent == isolated
-    with pytest.raises(ValueError, match="must be within"):
+    with pytest.raises(ValueError, match="simple .jsonl filename"):
         LiveFeed(isolated.parent / "outside.jsonl")
 
 

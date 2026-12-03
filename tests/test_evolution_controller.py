@@ -41,6 +41,7 @@ def evidence(stage, **overrides):
         "isolation_verified": True,
         "changed_files": ["creator_app/example.py"],
         "candidate_sha": CANDIDATE,
+        "worker_id": "implementation-worker",
         "commands": ["pytest -q"],
         "exit_codes": [0],
         "regression_result": "PASS",
@@ -191,6 +192,47 @@ def test_complete_pipeline_requires_each_gate_and_stops_at_release_eligibility(
     assert final["current_stage"] == "COMPLETE"
     assert final["authority"]["auto_merge"] is False
     assert final["authority"]["auto_deploy"] is False
+    assert controller.advance(run["run_id"])["current_stage"] == "COMPLETE"
+
+
+def test_record_evidence_rejects_failed_result_without_locking_stage(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    failed = evidence("DISCOVERY", result="FAIL")
+    with pytest.raises(EvolutionError, match="stage_result_not_admissible"):
+        controller.record_evidence(run["run_id"], "DISCOVERY", failed)
+    assert controller.status(run["run_id"])["stages"]["DISCOVERY"]["state"] == "PENDING"
+    accepted = controller.record_evidence(run["run_id"], "DISCOVERY", evidence("DISCOVERY"))
+    assert accepted["stages"]["DISCOVERY"]["state"] == "EVIDENCE_RECORDED"
+
+
+def test_test_evidence_requires_one_exit_code_per_command(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    payload = evidence("TEST", commands=["pytest -q", "ruff check ."], exit_codes=[0])
+    with pytest.raises(EvolutionError, match="test_exit_codes"):
+        controller._validate_stage_payload("TEST", payload)
+
+
+def test_implementation_identity_is_persisted_and_verify_cannot_reuse_it(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    run_id = run["run_id"]
+    for stage in STAGES[:5]:
+        payload = evidence(stage)
+        if stage == "IMPLEMENT":
+            payload["worker_id"] = "alice"
+        controller.record_evidence(run_id, stage, payload)
+        controller.advance(run_id)
+    record = controller.status(run_id)
+    assert record["implementation_identity"] == "alice"
+    for stage in STAGES[5:9]:
+        controller.record_evidence(run_id, stage, evidence(stage))
+        controller.advance(run_id)
+    verify = evidence("VERIFY", reviewer="alice")
+    verify.pop("worker_id", None)
+    verify.pop("implementation_identity", None)
+    with pytest.raises(EvolutionError, match="independent_reviewer"):
+        controller.record_evidence(run_id, "VERIFY", verify)
 
 
 def test_controller_uses_parameterized_sqlite_queries(tmp_path, monkeypatch):

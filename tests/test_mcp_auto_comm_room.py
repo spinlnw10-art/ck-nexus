@@ -275,3 +275,106 @@ def test_auto_comm_room_single_responder_is_not_consensus():
     assert analysis["consensus_participant_count"] == 1
     assert analysis["consensus_participants"] == ["engineer"]
     assert analysis["consensus"] is False
+
+
+def test_auto_comm_room_idempotency_is_scoped_to_room():
+    first = mcp_server.cknexus_auto_comm_room(
+        room_id="room-idempotency-scope-a",
+        content="room scoped idempotency",
+        participants=["engineer"],
+        idempotency_key="shared-key",
+    )
+    second = mcp_server.cknexus_auto_comm_room(
+        room_id="room-idempotency-scope-b",
+        content="room scoped idempotency",
+        participants=["engineer"],
+        idempotency_key="shared-key",
+    )
+    assert first["ok"] is True
+    assert second["ok"] is True
+    assert second["history_size"] >= 2
+    status = mcp_server.cknexus_auto_comm_room_status("room-idempotency-scope-b")
+    assert status["ok"] is True
+    assert status["message_count"] >= 2
+
+
+def test_auto_comm_room_default_participants_exclude_sender():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="default participants exclude sender",
+        sender="engineer",
+    )
+    assert result["ok"] is True
+    assert "engineer" not in result["participants"]
+    assert "engineer" not in result["skipped"]
+
+
+def test_auto_comm_room_history_merges_store_and_bus_with_store_preference():
+    from types import SimpleNamespace
+
+    stored = AgentMessage(
+        message_id="same-id",
+        conversation_id="merge-room",
+        correlation_id="stored",
+        sender="store",
+        recipient="gpt",
+        kind="response",
+        content="redacted stored copy",
+        hop_count=1,
+    )
+    bus_duplicate = AgentMessage(
+        message_id="same-id",
+        conversation_id="merge-room",
+        correlation_id="bus",
+        sender="bus",
+        recipient="gpt",
+        kind="response",
+        content="unredacted bus copy",
+        hop_count=1,
+    )
+    bus_only = AgentMessage(
+        message_id="bus-only",
+        conversation_id="merge-room",
+        correlation_id="bus-only",
+        sender="engineer",
+        recipient="gpt",
+        kind="response",
+        content="later bus message",
+        hop_count=1,
+    )
+    store = SimpleNamespace(history=lambda room_id, **kwargs: (stored,))
+    bus = SimpleNamespace(history=lambda conversation_id: (bus_duplicate, bus_only))
+    merged = mcp_server._auto_comm_room_messages("merge-room", store, bus)
+    assert [message.message_id for message in merged] == ["same-id", "bus-only"]
+    assert merged[0].content == "redacted stored copy"
+
+
+
+def test_auto_comm_room_rejects_more_than_twenty_default_participants(monkeypatch):
+    from types import SimpleNamespace
+
+    class FakeBus:
+        def status(self):
+            return {"registered_agents": [f"agent-{index}" for index in range(21)]}
+
+        def history(self, **kwargs):
+            return ()
+
+    fake_system = SimpleNamespace(team=SimpleNamespace(message_bus=FakeBus()))
+    monkeypatch.setattr(mcp_server, "get_system", lambda: fake_system)
+    monkeypatch.setattr(mcp_server, "_auto_comm_external_bus", lambda: None)
+    monkeypatch.setattr(mcp_server, "_auto_comm_room_store", lambda: None)
+    result = mcp_server.cknexus_auto_comm_room(content="bounded default participant set")
+    assert result["ok"] is False
+    assert result["error_code"] == "INVALID_INPUT"
+
+
+
+def test_auto_comm_room_mcp_tools_are_async_wrappers():
+    names = (
+        "cknexus_auto_comm_room",
+        "cknexus_auto_comm_room_status",
+        "cknexus_auto_comm_room_analyze",
+        "cknexus_auto_comm_room_summary",
+    )
+    for name in names:
+        assert mcp_server.mcp._tool_manager.get_tool(name).is_async is True

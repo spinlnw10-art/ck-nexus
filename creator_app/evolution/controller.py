@@ -167,19 +167,38 @@ class EvolutionController:
             if not isinstance(subject_sha, str) or subject_sha != expected_sha:
                 raise EvolutionError("evidence_subject_sha_mismatch")
 
+            self._validate_stage_payload(stage, payload)
+            effective_result = payload.get("result", "RECORDED")
+            self._validate_stage_result(stage, effective_result)
+            if stage == "IMPLEMENT":
+                implementation_identity = (
+                    payload.get("worker_id")
+                    or payload.get("implementation_identity")
+                    or record.get("worker_id")
+                )
+                if (
+                    not isinstance(implementation_identity, str)
+                    or not implementation_identity.strip()
+                ):
+                    raise EvolutionError("implementation_worker_identity_required")
+                record["implementation_identity"] = implementation_identity.strip()
+                record["worker_id"] = implementation_identity.strip()
             if stage == "VERIFY":
                 reviewer = payload.get("reviewer")
-                run_worker = record.get("worker_id")
-                if isinstance(run_worker, str) and run_worker.strip() and reviewer == run_worker:
-                    raise EvolutionError("independent_reviewer_must_differ_from_implementation")
-            self._validate_stage_payload(stage, payload)
+                implementation_identity = (
+                    record.get("implementation_identity") or record.get("worker_id")
+                )
+                if implementation_identity and reviewer == implementation_identity:
+                    raise EvolutionError(
+                        "independent_reviewer_must_differ_from_implementation"
+                    )
             record["stages"][stage] = {
                 "state": "EVIDENCE_RECORDED",
                 "recorded_at": _now(),
                 "evidence": {
                     "sha256": _digest(payload),
                     "subject_sha": subject_sha,
-                    "result": payload.get("result", "RECORDED"),
+                    "result": effective_result,
                     "payload": payload,
                 },
             }
@@ -194,6 +213,8 @@ class EvolutionController:
             connection.execute("BEGIN IMMEDIATE")
             record = self._load_with_connection(connection, run_id)
             stage = record["current_stage"]
+            if stage == "COMPLETE":
+                return record
             entry = record["stages"][stage]
             if entry["state"] != "EVIDENCE_RECORDED" or not entry.get("evidence"):
                 raise EvolutionError("current_stage_requires_evidence")
@@ -236,10 +257,18 @@ class EvolutionController:
         if stage == "IMPLEMENT" and not SHA_RE.fullmatch(str(payload.get("candidate_sha", ""))):
             raise EvolutionError("candidate_sha_must_be_full_git_commit")
         if stage == "TEST":
+            commands = payload.get("commands")
             codes = payload.get("exit_codes")
-            if not isinstance(codes, list) or not codes or any(
-                not isinstance(code, int) or isinstance(code, bool) or code != 0
-                for code in codes
+            if (
+                not isinstance(commands, list)
+                or not commands
+                or any(not isinstance(command, str) or not command.strip() for command in commands)
+                or not isinstance(codes, list)
+                or len(codes) != len(commands)
+                or any(
+                    not isinstance(code, int) or isinstance(code, bool) or code != 0
+                    for code in codes
+                )
             ):
                 raise EvolutionError("test_exit_codes_not_all_zero")
             if payload.get("regression_result") != "PASS":
@@ -276,22 +305,6 @@ class EvolutionController:
             reviewer = payload.get("reviewer")
             if not isinstance(reviewer, str) or not reviewer.strip():
                 raise EvolutionError("independent_reviewer_required")
-            # The reviewer must be an authenticated identity distinct from the
-            # implementation identity; a nonblank string alone is not proof.
-            implementation_identities = {
-                payload.get(key)
-                for key in (
-                    "worker_id",
-                    "implementation_identity",
-                    "implementer",
-                    "author",
-                    "worker",
-                    "candidate_author",
-                )
-                if isinstance(payload.get(key), str) and payload.get(key).strip()
-            }
-            if reviewer in implementation_identities:
-                raise EvolutionError("independent_reviewer_must_differ_from_implementation")
             if not DIGEST_RE.fullmatch(str(payload.get("diff_sha256", ""))):
                 raise EvolutionError("diff_sha256_invalid")
         if stage == "RELEASE":

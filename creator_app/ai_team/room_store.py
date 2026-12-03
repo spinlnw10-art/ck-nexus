@@ -10,18 +10,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import threading
+from contextlib import closing
 from pathlib import Path
 from typing import Protocol
 
 from creator_app.ai_team.auto_response import AgentMessage
 
 DEFAULT_ROOM_DB_ENV = "CKNEXUS_ROOM_DB"
-DEFAULT_ROOM_DB_PATH = str(Path(tempfile.gettempdir()) / "cknexus_rooms.sqlite3")
-DEFAULT_ROOM_DB_ROOT_ENV = "CKNEXUS_ROOM_DB_ROOT"
+DEFAULT_ROOM_DB_PATH = "cknexus_rooms.sqlite3"
 DEFAULT_ROOM_DB_ROOT = tempfile.gettempdir()
+_ROOM_DB_FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.sqlite3\Z")
 
 
 class RoomStore(Protocol):
@@ -30,7 +32,7 @@ class RoomStore(Protocol):
     def append(self, message: AgentMessage) -> None:
         ...
 
-    def history(self, room_id: str) -> tuple[AgentMessage, ...]:
+    def history(self, room_id: str, *, limit: int | None = None) -> tuple[AgentMessage, ...]:
         ...
 
     def list_rooms(self) -> tuple[str, ...]:
@@ -51,14 +53,10 @@ class SqliteRoomStore:
         self._init_schema()
 
     def _resolve_db_path(self, db_path: str | Path) -> Path:
-        configured_root = os.getenv(DEFAULT_ROOM_DB_ROOT_ENV) or DEFAULT_ROOM_DB_ROOT
-        safe_root = Path(configured_root).expanduser().resolve()
-        candidate = Path(db_path).expanduser().resolve()
-        try:
-            candidate.relative_to(safe_root)
-        except ValueError as exc:
-            raise ValueError(f"Database path must be within {safe_root}") from exc
-        return candidate
+        filename = str(db_path)
+        if not _ROOM_DB_FILENAME_RE.fullmatch(filename):
+            raise ValueError("Database path must be a simple .sqlite3 filename")
+        return Path(DEFAULT_ROOM_DB_ROOT).resolve() / filename
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._path), timeout=5.0)
@@ -67,7 +65,7 @@ class SqliteRoomStore:
 
     def _init_schema(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS room_messages (
@@ -96,7 +94,7 @@ class SqliteRoomStore:
             payload = json.dumps(message.metadata or {}, ensure_ascii=False)
         except (TypeError, ValueError):
             payload = "{}"
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
                 INSERT INTO room_messages
@@ -119,20 +117,30 @@ class SqliteRoomStore:
             )
             conn.commit()
 
-    def history(self, room_id: str) -> tuple[AgentMessage, ...]:
+    def history(self, room_id: str, *, limit: int | None = None) -> tuple[AgentMessage, ...]:
         if not isinstance(room_id, str) or not room_id.strip():
             return ()
-        with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT message_id, conversation_id, correlation_id, sender, recipient,
-                       kind, content, hop_count, created_at, metadata
-                FROM room_messages
-                WHERE conversation_id = ?
-                ORDER BY id ASC
-                """,
-                (room_id.strip(),),
-            ).fetchall()
+        if limit is not None:
+            try:
+                limit = max(1, min(int(limit), 1000))
+            except (TypeError, ValueError):
+                limit = 100
+        query = """
+            SELECT message_id, conversation_id, correlation_id, sender, recipient,
+                   kind, content, hop_count, created_at, metadata
+            FROM room_messages
+            WHERE conversation_id = ?
+        """
+        params: tuple[object, ...] = (room_id.strip(),)
+        if limit is None:
+            query += " ORDER BY id ASC"
+        else:
+            query += " ORDER BY id DESC LIMIT ?"
+            params += (limit,)
+        with self._lock, closing(self._connect()) as conn, conn:
+            rows = conn.execute(query, params).fetchall()
+        if limit is not None:
+            rows.reverse()
         result: list[AgentMessage] = []
         for row in rows:
             try:
@@ -158,7 +166,7 @@ class SqliteRoomStore:
         return tuple(result)
 
     def list_rooms(self) -> tuple[str, ...]:
-        with self._lock, self._connect() as conn:
+        with self._lock, closing(self._connect()) as conn, conn:
             rows = conn.execute(
                 "SELECT DISTINCT conversation_id FROM room_messages ORDER BY conversation_id"
             ).fetchall()

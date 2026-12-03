@@ -71,8 +71,8 @@ participants (internal agents + admitted external agents)
 responses collected + redacted → returned (NO-GO, no execution, no mutation)
 ```
 
-Key principle: **Room is just a `conversation_id` scope on the existing bus.**
-No new persistence, no new scheduler, no auto-loop.
+Key principle: **Room is a conversation scope shared by the existing bus and local SQLite history.**
+SQLite-backed room history is available for local durability; no new scheduler or auto-loop is introduced.
 
 ## 5. Room model (minimal)
 
@@ -82,9 +82,9 @@ No new persistence, no new scheduler, no auto-loop.
 - `content`: required, max 32KB (reuse `_TASK_MAX_BYTES` spirit; exact cap 32768).
 - `idempotency_key`: optional; scoped to `(sender, room, key)` to avoid duplicate broadcasts.
 - `max_participants`: default 20 (bounded).
-- History: reuse bus history filtered by `conversation_id` (room). No new storage.
+- History: merge SQLite-backed room history with in-memory bus history, deduplicating by message ID.
 
-## 6. Proposed MCP tool surface (Phase 2 of this feature, pending approval)
+## 6. Implemented MCP tool surface
 
 | Tool | Type | Purpose |
 |---|---|---|
@@ -135,7 +135,7 @@ Every response includes:
 
 1. **Default deny / fail closed** — no room created if validation fails.
 2. **Participant allowlist** — only registered (internal) or admitted+adapter-live (external) agents.
-3. **No secret sharing** — content and responses pass secret-pattern guard; keys never in messages.
+3. **No secret sharing** — content is rejected by the secret-pattern guard before broadcast. Responses are redacted before room output and persistence. In-memory bus history retains original response text and is accessible to trusted in-process callers of history().
 4. **No auto-execution** — room returns suggestions only; no file/shell/network mutation.
 5. **No recursive auto-loop** — max_hops=1; participants do not auto-broadcast responses.
 6. **Loopback + authenticated boundary** — MCP remains loopback; remote access via authenticated HTTPS tunnel only.
@@ -155,7 +155,7 @@ Every response includes:
 - any handler exception → error response for that participant (no crash, no partial mutation)
 - concurrency: bus is in-memory/not thread-safe → protect room broadcast with a lock (design note; implement in Phase 2)
 
-## 10. Verification plan (Phase 4, pending approval)
+## 10. Verification coverage
 
 1. Unit: room rejects empty content / self-sender / no participants
 2. Unit: secret-like content rejected
@@ -178,18 +178,18 @@ Every response includes:
 ## 11. Out of scope / Blockers
 
 - **Scheduled/auto-triggered rooms**: out of scope (on-demand tool call only) to avoid runaway loops.
-- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort, env `CKNEXUS_ROOM_DB`, confined to the root set by `CKNEXUS_ROOM_DB_ROOT`, defaulting to the platform temporary directory (normally /tmp); status reads store first then bus.
+- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort). `CKNEXUS_ROOM_DB` accepts a validated filename only; the database is stored under the platform temporary directory. Absolute paths and path traversal are rejected. Room status and analysis merge durable and in-memory history, preferring the stored copy for duplicate message IDs.
 - **Cross-process/remote rooms**: out of scope; single MCP process only.
 - **Production promotion**: forbidden; NO-GO remains.
 - **Merge main / deploy**: forbidden without explicit approval.
 - **Conflict with GPT Phase 2**: coordinate; new tools must not modify external-agent tables; only read admission state.
 
-## 12. Next steps (await authorization)
+## 12. Phase status
 
 - [x] Phase 1: Review this design doc — **done**
 - [x] Phase 2: Implement MCP tools (gated) — **done** (cknexus_auto_comm_room, cknexus_auto_comm_room_status)
-- [x] Phase 3: Tests + evidence — **verified locally** (word-boundary and two-distinct-responder regressions; full suite 1028 passed, 2 skipped)
-- [x] Phase 4a: Durable room persistence — **implemented** (SqliteRoomStore; best-effort, root-confined)
+- [x] Phase 3: Tests + evidence — **verified locally** (word-boundary and two-distinct-responder regressions; full suite: 1,049 passed, 2 skipped; Ruff, compileall, secret scan and scoped Bandit checks passed)
+- [x] Phase 4a: Durable room persistence — **implemented** (SqliteRoomStore; best-effort, filename-validated under the platform temporary directory)
 - [ ] Phase 4b: Scheduled/auto-triggered rooms — **intentionally out of scope** to prevent runaway loops
 
 ## References
@@ -206,7 +206,7 @@ Every response includes:
 Status: implemented in `creator_app/ai_team/live_room.py` + MCP tools; coordination-only, NO-GO remains.
 
 - Shared feed: JSON Lines file (`CKNEXUS_LIVE_FEED`, default `/tmp/cknexus_live_feed.jsonl`),
-  confined to `CKNEXUS_ROOM_DB_ROOT` (default `/tmp`), so both development agents
+  stored under the platform temporary directory using a validated filename, so both development agents
   (`buffy` in this chat, `gpt` in VS Code) read the same live state.
 - Every event is bounded (task 160, detail 240 chars, max 8 files) and secret-like text is
   redacted before it is written or returned.
