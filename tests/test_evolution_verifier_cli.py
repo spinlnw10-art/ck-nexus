@@ -11,7 +11,6 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from creator_app.evolution.verifier import IndependentVerifierRegistry
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SIGNER = ROOT / "scripts" / "evolution_verifier.py"
 
