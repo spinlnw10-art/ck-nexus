@@ -19,11 +19,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
 
@@ -75,6 +78,17 @@ _SENSITIVE_KEY_TERMS = frozenset(
         "secret_key",
         "refresh_token",
     }
+)
+
+_AUTO_COMM_ROOM_MAX_PARTICIPANTS = 20
+_AUTO_COMM_ROOM_MAX_CONTENT_CHARS = 32_768
+_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS = 128
+_AUTO_COMM_ROOM_MAX_SENDER_CHARS = 128
+_AUTO_COMM_ROOM_MAX_PARTICIPANT_CHARS = 128
+_AUTO_COMM_ROOM_LOCK = threading.Lock()
+_AUTO_COMM_SECRET_PATTERN = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._~+/-]{16,})",
+    re.I,
 )
 
 
@@ -144,6 +158,33 @@ def _task_result_error(code: str, message: str) -> dict[str, Any]:
         "production_status": "NO-GO",
         "release_evidence": False,
     }
+
+
+def _auto_comm_redact(text: Any) -> str:
+    if not isinstance(text, str):
+        return ""
+    return _AUTO_COMM_SECRET_PATTERN.sub("[REDACTED]", text)
+
+
+def _auto_comm_external_bus() -> Any:
+    factory = globals().get("_external_agent_team")
+    if not callable(factory):
+        return None
+    try:
+        team = factory()
+    except Exception:
+        return None
+    return getattr(team, "message_bus", None)
+
+
+def _auto_comm_external_charge(participant: str) -> tuple[bool, str] | None:
+    charger = globals().get("_external_agent_charge")
+    if not callable(charger):
+        return None
+    try:
+        return charger(participant)
+    except Exception:
+        return (False, "charge_unavailable")
 
 
 def _configured_host() -> str:
@@ -1178,6 +1219,216 @@ def cknexus_brain_propose_improvement(
 def cknexus_brain_journal_summary() -> dict[str, Any]:
     """Summarize persisted learning observations and pending improvement candidates."""
     return get_brain_runtime().journal_summary()
+
+
+@mcp.tool()
+def cknexus_auto_comm_room(
+    room_id: str = "",
+    participants: list[str] | None = None,
+    content: str = "",
+    sender: str = "gpt_commander",
+    idempotency_key: str = "",
+) -> dict[str, Any]:
+    """Run one bounded auto-communication room broadcast on the existing bus.
+
+    This is a suggestion-only channel: no execution, no file mutation, no external
+    mutation. Responses are redacted. NO-GO by default.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return _task_result_error("EMPTY_CONTENT", "content must not be empty")
+    if len(content) > _AUTO_COMM_ROOM_MAX_CONTENT_CHARS:
+        return _task_result_error(
+            "CONTENT_TOO_LONG",
+            f"content exceeds {_AUTO_COMM_ROOM_MAX_CONTENT_CHARS} characters",
+        )
+    if _AUTO_COMM_SECRET_PATTERN.search(content):
+        return _task_result_error("SENSITIVE_CONTENT", "credential-like text rejected")
+
+    try:
+        sender = _task_text(sender, "sender", max_chars=_AUTO_COMM_ROOM_MAX_SENDER_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    if not isinstance(room_id, str):
+        return _task_result_error("INVALID_INPUT", "room_id must be a string")
+    room_id = room_id.strip() or f"room-{uuid4().hex}"
+    if len(room_id) > _AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS:
+        return _task_result_error("INVALID_INPUT", "room_id exceeds the maximum length")
+
+    if participants is None:
+        participants = []
+    if not isinstance(participants, list):
+        return _task_result_error("INVALID_INPUT", "participants must be a list")
+    if len(participants) > _AUTO_COMM_ROOM_MAX_PARTICIPANTS:
+        return _task_result_error(
+            "INVALID_INPUT",
+            f"participants exceeds {_AUTO_COMM_ROOM_MAX_PARTICIPANTS}",
+        )
+    cleaned_participants: list[str] = []
+    for item in participants:
+        try:
+            cleaned_participants.append(
+                _task_text(item, "participant", max_chars=_AUTO_COMM_ROOM_MAX_PARTICIPANT_CHARS)
+            )
+        except (ValueError, OverflowError) as exc:
+            return _task_result_error("INVALID_INPUT", str(exc))
+
+    if sender in cleaned_participants:
+        return _task_result_error(
+            "SELF_SENDER_PARTICIPANT", "sender must not be a participant"
+        )
+
+    if not isinstance(idempotency_key, str):
+        return _task_result_error("INVALID_INPUT", "idempotency_key must be a string")
+    idempotency_key = idempotency_key.strip()
+    if len(idempotency_key) > _TASK_ID_MAX_CHARS:
+        return _task_result_error("INVALID_INPUT", "idempotency_key exceeds the maximum length")
+
+    internal_bus = get_system().team.message_bus
+    external_bus = _auto_comm_external_bus()
+
+    internal_registered = set(internal_bus.status().get("registered_agents", []))
+    external_registered: set[str] = set()
+    if external_bus is not None:
+        external_registered = set(external_bus.status().get("registered_agents", []))
+
+    # Default to all registered agents when no participants are supplied.
+    if not cleaned_participants:
+        cleaned_participants = sorted(internal_registered | external_registered)
+
+    internal_targets: list[str] = []
+    external_targets: list[str] = []
+    skipped: list[str] = []
+    seen: set[str] = set()
+    for pid in cleaned_participants:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if pid in internal_registered:
+            internal_targets.append(pid)
+        elif pid in external_registered:
+            external_targets.append(pid)
+        else:
+            skipped.append(pid)
+
+    # Charge external participants (fail-closed) before delivery.
+    charged_external: list[str] = []
+    for pid in external_targets:
+        charge = _auto_comm_external_charge(pid)
+        if charge is None or charge[0]:
+            charged_external.append(pid)
+        else:
+            skipped.append(pid)
+
+    if not internal_targets and not charged_external:
+        return _task_result_error(
+            "NO_AVAILABLE_PARTICIPANTS", "no registered or admitted participants available"
+        )
+
+    with _AUTO_COMM_ROOM_LOCK:
+        responses: list[dict[str, Any]] = []
+        for bus, targets in (
+            (internal_bus, internal_targets),
+            (external_bus, charged_external),
+        ):
+            if bus is None:
+                continue
+            for pid in targets:
+                if pid == sender:
+                    skipped.append(pid)
+                    continue
+                try:
+                    message = bus.request(
+                        sender=sender,
+                        recipient=pid,
+                        content=content,
+                        conversation_id=room_id,
+                        idempotency_key=idempotency_key or None,
+                    )
+                    responses.append(
+                        {
+                            "sender": message.sender,
+                            "recipient": message.recipient,
+                            "kind": message.kind,
+                            "content": _auto_comm_redact(message.content),
+                        }
+                    )
+                except Exception as exc:  # pragma: no cover - defensive
+                    responses.append(
+                        {
+                            "sender": pid,
+                            "recipient": sender,
+                            "kind": "error",
+                            "content": f"delivery_failed:{type(exc).__name__}",
+                        }
+                    )
+
+        history_size = len(internal_bus.history(conversation_id=room_id))
+        if external_bus is not None:
+            history_size += len(external_bus.history(conversation_id=room_id))
+
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "sender": sender,
+        "participants": sorted(set(internal_targets + charged_external)),
+        "skipped": skipped,
+        "responses": responses,
+        "response_count": len(responses),
+        "history_size": history_size,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
+    """Return redacted history for one auto-communication room (read-only)."""
+    try:
+        room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    internal_bus = get_system().team.message_bus
+    external_bus = _auto_comm_external_bus()
+
+    messages: list[dict[str, Any]] = []
+    for bus in (internal_bus, external_bus):
+        if bus is None:
+            continue
+        for message in bus.history(conversation_id=room_id):
+            messages.append(
+                {
+                    "message_id": message.message_id,
+                    "conversation_id": message.conversation_id,
+                    "correlation_id": message.correlation_id,
+                    "sender": message.sender,
+                    "recipient": message.recipient,
+                    "kind": message.kind,
+                    "content": _auto_comm_redact(message.content),
+                    "hop_count": message.hop_count,
+                    "created_at": message.created_at,
+                }
+            )
+
+    messages = messages[-100:]
+
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "message_count": len(messages),
+        "messages": messages,
+        "internal_agents": internal_bus.status().get("registered_agents", []),
+        "external_agents": (
+            external_bus.status().get("registered_agents", []) if external_bus is not None else []
+        ),
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
 
 
 def run_server() -> None:

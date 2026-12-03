@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import creator_app.agnes.mcp_server as mcp_server
+
+
+def test_auto_comm_room_rejects_empty_content():
+    result = mcp_server.cknexus_auto_comm_room(content="   ")
+    assert result["ok"] is False
+    assert result["error_code"] == "EMPTY_CONTENT"
+
+
+def test_auto_comm_room_rejects_secret_like_content():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="use sk-abcdefghijklmnopqrstuvwxyz123456"
+    )
+    assert result["ok"] is False
+    assert result["error_code"] == "SENSITIVE_CONTENT"
+
+
+def test_auto_comm_room_rejects_sender_as_participant():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="hi", participants=["engineer"], sender="engineer"
+    )
+    assert result["ok"] is False
+    assert result["error_code"] == "SELF_SENDER_PARTICIPANT"
+
+
+def test_auto_comm_room_rejects_too_many_participants():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="hi", participants=["engineer"] * 21
+    )
+    assert result["ok"] is False
+    assert result["error_code"] == "INVALID_INPUT"
+
+
+def test_auto_comm_room_rejects_unknown_only_participants():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="hi", participants=["nope-1", "nope-2"]
+    )
+    assert result["ok"] is False
+    assert result["error_code"] == "NO_AVAILABLE_PARTICIPANTS"
+
+
+def test_auto_comm_room_broadcasts_to_internal_agents():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="briefly state your role", participants=["engineer", "guardian"]
+    )
+    assert result["ok"] is True
+    assert result["response_count"] == 2
+    assert set(result["participants"]) == {"engineer", "guardian"}
+    assert result["skipped"] == []
+    for response in result["responses"]:
+        assert response["kind"] in {"response", "error"}
+        assert isinstance(response["content"], str)
+    assert result["production_status"] == "NO-GO"
+    assert result["external_mutation_authorized"] is False
+    assert result["release_evidence"] is False
+    assert result["secret_values_exposed"] is False
+
+
+def test_auto_comm_room_skips_unknown_participants():
+    result = mcp_server.cknexus_auto_comm_room(
+        content="hi", participants=["engineer", "unknown-agent"]
+    )
+    assert result["ok"] is True
+    assert "unknown-agent" in result["skipped"]
+    assert result["response_count"] == 1
+
+
+def test_auto_comm_room_status_returns_redacted_history():
+    room = mcp_server.cknexus_auto_comm_room(
+        content="status check", participants=["engineer"]
+    )
+    status = mcp_server.cknexus_auto_comm_room_status(room["room_id"])
+    assert status["ok"] is True
+    assert status["message_count"] >= 2
+    assert all("content" in message for message in status["messages"])
+    assert status["production_status"] == "NO-GO"
+
+
+def test_auto_comm_room_idempotency_caches_responses():
+    room_id = "room-idempotency-test-clean"
+    first = mcp_server.cknexus_auto_comm_room(
+        room_id=room_id,
+        content="idempotency probe",
+        participants=["engineer"],
+        idempotency_key="idem-clean-1",
+    )
+    second = mcp_server.cknexus_auto_comm_room(
+        room_id=room_id,
+        content="idempotency probe",
+        participants=["engineer"],
+        idempotency_key="idem-clean-1",
+    )
+    assert first["response_count"] == second["response_count"] == 1
+
+
+def test_auto_comm_room_status_rejects_empty_room_id():
+    result = mcp_server.cknexus_auto_comm_room_status("   ")
+    assert result["ok"] is False
+    assert result["error_code"] == "INVALID_INPUT"
+
+
+def test_auto_comm_room_redacts_secret_like_response_content():
+    redacted = mcp_server._auto_comm_redact(
+        "leak sk-abcdefghijklmnopqrstuvwxyz123456 now"
+    )
+    assert "[REDACTED]" in redacted
+    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted
