@@ -36,7 +36,7 @@ On every task, classify the work and invoke the relevant available specialist/ag
 - A passing test is not proof that the requested feature works in its real runtime.
 - For runtime features, exercise the real entry point and real integration path where access is available.
 - Check logs, service health, process state, API responses, and user-visible behavior as applicable.
-- If live credentials, external accounts, devices, or approvals are missing, complete all safe preparatory work and isolate only the blocked step.
+- If live credentials, external accounts, devices, or approvals are missing, complete all safe preparatory work and isolate only the blocked step as BLOCKED; never mark the blocked work complete.
 - Never report "done", "connected", "deployed", or "working" without direct evidence for that exact claim.
 
 ## Safety and change control
@@ -57,7 +57,7 @@ On every task, classify the work and invoke the relevant available specialist/ag
 ## Definition of complete
 A task is complete only when:
 - requested behavior is implemented in the intended runtime;
-- relevant tests and real-path checks pass, or a clearly identified external blocker remains;
+- relevant tests and real-path checks pass; if an external blocker prevents a required check, the task remains BLOCKED and is not complete;
 - independent verification has examined the change;
 - evidence is current and tied to the exact source revision;
 - docs/task status match reality.
