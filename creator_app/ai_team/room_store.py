@@ -19,6 +19,7 @@ from creator_app.ai_team.auto_response import AgentMessage
 
 DEFAULT_ROOM_DB_ENV = "CKNEXUS_ROOM_DB"
 DEFAULT_ROOM_DB_PATH = "/tmp/cknexus_rooms.sqlite3"
+DEFAULT_ROOM_DB_ROOT = "/tmp"
 
 
 class RoomStore(Protocol):
@@ -38,11 +39,19 @@ class SqliteRoomStore:
     """SQLite-backed implementation of :class:`RoomStore`."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
-        self._path = Path(
-            db_path if db_path is not None else os.getenv(DEFAULT_ROOM_DB_ENV, DEFAULT_ROOM_DB_PATH)
-        )
+        raw_path = db_path if db_path is not None else os.getenv(DEFAULT_ROOM_DB_ENV, DEFAULT_ROOM_DB_PATH)
+        self._path = self._resolve_db_path(raw_path)
         self._lock = threading.Lock()
         self._init_schema()
+
+    def _resolve_db_path(self, db_path: str | Path) -> Path:
+        safe_root = Path(DEFAULT_ROOM_DB_ROOT).resolve()
+        candidate = Path(db_path).expanduser().resolve()
+        try:
+            candidate.relative_to(safe_root)
+        except ValueError as exc:
+            raise ValueError(f"Database path must be within {safe_root}") from exc
+        return candidate
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._path), timeout=5.0)
