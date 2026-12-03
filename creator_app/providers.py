@@ -99,7 +99,7 @@ class OllamaProviderAdapter:
         }
         if self.model.lower().startswith("qwen3"):
             if "/no_think" not in user_prompt[-64:]:
-                user_prompt = f"{user_prompt.rstrip()}\\n/no_think"
+                user_prompt = f"{user_prompt.rstrip()}\n/no_think"
             options.update({"temperature": 0.7, "top_p": 0.8})
         payload = json.dumps(
             {
