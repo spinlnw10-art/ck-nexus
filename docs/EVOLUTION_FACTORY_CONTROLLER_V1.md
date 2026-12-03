@@ -83,7 +83,7 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - Existing CI/security/release workflows: measured gates and candidate evidence.
 - GitHub: PR review and branch protection.
 
-The current controller implements evidence orchestration and the discovery CLI can query a configured SearXNG endpoint. Neither component invokes an AI coding provider, creates worktrees, opens PRs, or publishes releases. Those remain subsequent adapters that must use the existing policy, sandbox, approval, and evidence boundaries.
+The current controller implements evidence orchestration and the discovery CLI can query a configured SearXNG endpoint. On the development host, SearXNG runs in a separate Docker Compose project bound only to 127.0.0.1:8888; scripts/run_local_discovery.sh captures three research tracks and the host cron runs it every six hours. These local artifacts are not automatically pushed to GitHub. Neither component invokes an AI coding provider, creates worktrees, opens PRs, or publishes releases. Those remain subsequent adapters that must use the existing policy, sandbox, approval, and evidence boundaries.
 
 ## Current activation requirements
 
