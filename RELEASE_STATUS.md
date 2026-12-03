@@ -25,6 +25,14 @@ Command results on Python 3.12.3, with the verification host reported by the cgr
 - `python -m creator_app.unified`: `/health` 200, `/api/status` 200, `/docs` 200, `/development` 200, `/api/dev-status` 401 without a token and 200 with one, `/metrics` emits `ckn_*` series.
 - `CKNEXUS_ACCESS_TOKEN=… python scripts/p0_observability_check.py`: **`P0-OBS-001 CHECK PASS`** against that running instance. This is the metric check only; Q14 still needs captured operator alert delivery.
 
+CI-parity runs of the three required branch-protection checks, using the same commands as `ci.yml`, `security-attack-regression.yml`, and `ai-factory-preflight.yml`, in an environment synced from `uv.lock` with `uv sync --all-extras --dev --frozen` (local `uv` 0.13.12; the Dockerfile pins 0.12.4):
+
+- `test`: `uv lock --check` PASS; frozen sync PASS; `import aiosqlite,asyncpg,psycopg,redis` → `Q04 PASS`; compileall PASS; Ruff PASS; the reviewed-finding Bandit gate reported `blocking=[]` with its exact reviewed hashes unchanged; `scripts/secret_scan.py` PASS on 870 tracked files; portable regression **968 passed, 2 skipped, 0 failed**.
+- `attack-regression`: static gates PASS; `pip-audit` found no vulnerabilities (the local editable package is skipped by `pip-audit`); a runtime started from `.venv/bin/ck-nexus`; `scripts/security_attack_regression.py` passed **19/19, `tests_failed=0`**. Its own output keeps issues #65 (DNS-rebinding/TOCTOU SSRF peer binding) and #66 (attachment content/magic validation) as open remediation.
+- `preflight`: `scripts/ai_factory_preflight.py` returned `READY_FOR_DETERMINISTIC_GATES` with `git` and `python` available. That run needed a temporary `python` shim because this host installs only `python3`; the workflow's runner provides `python`. The deterministic step then reported **39 passed** on `tests/test_omni_runtime_binding.py` and `tests/test_agnes_execution_kernel_phase1.py`, and `ai_factory_score.py` produced its score evidence from the workflow's metric fixture.
+
+These are local equivalents only: they exercise the same commands and code paths on this host, not GitHub-hosted runner behaviour, artifact upload, required-check status on a PR, or any production evidence.
+
 Still blocked and unchanged: Q10 independent human review, Q11 live-provider sentinel (no staging `OPENAI_API_KEY`), Q12 delegated cgroup v2 (host is cgroup v1), Q13 PostgreSQL DR, Q14 operator alert receipt, Q15 clean-machine deployment, and Q16 final convergence. The verification host has no Docker, PostgreSQL, or Redis, so no deployment, live-provider, or clean-machine evidence was produced.
 
 ## Release decision
