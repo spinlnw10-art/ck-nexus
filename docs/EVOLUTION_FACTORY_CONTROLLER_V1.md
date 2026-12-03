@@ -26,7 +26,7 @@ The controller stores run state and structured evidence in a fixed SQLite databa
 | GITHUB_CANDIDATE | Draft PR URL, exact head SHA, isolated feature branch, main base |
 | PULL_REQUEST | Exact head SHA, every required GitHub check successful on that same SHA, and SHA-256 of the exact reviewed PR diff |
 | VERIFY | Ed25519 signature from an allow-listed reviewer key, bound to run ID, candidate SHA, exact PR diff digest, expiry, and one-time nonce; reviewer identity must differ from the authenticated run creator |
-| RELEASE | Explicit owner approval, exact release subject, Q10-Q16 all PASS |
+| RELEASE | Ed25519 owner signature from a separate allow-listed owner key, bound to run ID, exact release subject SHA, canonical Q10-Q16 digest, authorization record ID, expiry, and one-time nonce; Q10-Q16 all PASS |
 
 ## Commands
 
@@ -73,7 +73,7 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - VERIFY accepts only Ed25519 attestations signed by a public key in CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON. The private key stays on the independent reviewer's machine and is never configured on the CK-NEXUS host.
 - The signature binds issuer, allow-listed reviewer GitHub login, name, organization/entity, review record ID, APPROVED outcome, SHA-256 of the completed sign-off form and reviewer notes, run ID, VERIFY stage, candidate SHA, exact PR diff SHA-256, VERIFIED result, issue/expiry times, and a random one-time nonce. Reviewer GitHub login must match the allow-listed key ID. Attestations expire within 15 minutes; nonce reuse is rejected transactionally.
 - The reviewer key ID must differ from both the authenticated creator agent ID and service ID. A reviewer name or unsigned JSON cannot unlock VERIFY.
-- RELEASE requires owner_approval=true and current Q10-Q16 PASS evidence bound to the exact release subject.
+- RELEASE rejects caller-supplied owner_approval booleans. It requires an Ed25519 owner attestation from CKNEXUS_EVOLUTION_OWNER_KEYS_JSON, bound to the run ID, exact release subject SHA, canonical Q10-Q16 evidence digest, owner identity, authorization record ID, expiry, and one-time nonce. Q10-Q16 must all be PASS.
 - Auto-merge, auto-deploy, production mutation, and third-party installation remain disabled.
 - Structured evidence hashes detect modification but do not authenticate the producer. Creator identity is derived from a signed owner/admin service token; reviewer identity is derived from the trusted Ed25519 key registry. Production activation must still use trusted CI/API adapters and independently authenticated evidence sources.
 
@@ -95,6 +95,22 @@ The reviewer must independently obtain and inspect the exact PR diff and save re
     python scripts/evolution_verifier.py sign --key-id REVIEWER_GITHUB_LOGIN --private-key-file "$HOME/.ck-nexus/reviewer.key" --run-id EVO_RUN_ID --candidate-sha FULL_CANDIDATE_SHA --review-record-id CKNEXUS-REVIEW-UNIQUE_ID --reviewer-name "Reviewer Full Name" --reviewer-github-id REVIEWER_GITHUB_LOGIN --reviewer-organization "Organization or blank" --review-outcome APPROVED --review-notes-file ./review-notes.txt --review-form-file ./completed-signoff.md --diff-file ./reviewed-pr.diff --confirm-reviewed
 
 The command emits the complete JSON evidence object for the VERIFY stage. Transfer that signed JSON to the CK-NEXUS host over an approved secure channel and record it with scripts/evolution_controller.py record --run-id EVO_RUN_ID --stage VERIFY. The one-time nonce is committed in the same SQLite transaction as the evidence. A successful VERIFY advances only to RELEASE; it does not merge, deploy, or authorize production changes. RELEASE still requires a separate owner approval and current Q10-Q16 evidence.
+
+## Owner release authorization
+
+Release authorization is a separate signed action; a checked box or owner_approval=true field is not accepted. Generate the owner's Ed25519 key on the owner's trusted device (the private key must never be copied to the CK-NEXUS host). The owner key ID must equal the owner's GitHub login:
+
+    python scripts/evolution_verifier.py keygen --key-id OWNER_GITHUB_LOGIN --private-key-out "$HOME/.ck-nexus/owner-release.key" --public-key-out "$HOME/.ck-nexus/owner-release.pub"
+
+Configure only the public key in the protected CK-NEXUS environment:
+
+    CKNEXUS_EVOLUTION_OWNER_KEYS_JSON='{"OWNER_GITHUB_LOGIN":"BASE64URL_PUBLIC_KEY"}'
+
+Prepare a JSON file containing exactly Q10 through Q16, each set to PASS. The owner must inspect the exact release subject and the evidence, then sign on the separate trusted device:
+
+    python scripts/evolution_release_authorizer.py sign --key-id OWNER_GITHUB_LOGIN --private-key-file "$HOME/.ck-nexus/owner-release.key" --run-id EVO_RUN_ID --release-subject-sha FULL_RELEASE_COMMIT_SHA --authorization-record-id CKNEXUS-RELEASE-UNIQUE_ID --owner-name "Owner Full Name" --owner-github-id OWNER_GITHUB_LOGIN --q10-q16-file ./q10-q16.json --confirm-release
+
+Transfer the resulting signed JSON to the CK-NEXUS host over an approved secure channel and record it as the RELEASE stage evidence. The controller verifies the owner signature and consumes its nonce transactionally. The owner key's association with the named owner must be verified when the public key is provisioned. The signed name is an assertion, not proof of a person's legal identity.
 
 ## Development and independent-review sign-off
 
