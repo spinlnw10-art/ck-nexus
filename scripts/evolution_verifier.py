@@ -94,6 +94,8 @@ def sign(args: argparse.Namespace) -> int:
         raise SystemExit("reviewer GitHub login must match the allow-listed key id")
     if not args.reviewer_name.strip() or len(args.reviewer_name.strip()) > 160:
         raise SystemExit("reviewer name is required and must be at most 160 characters")
+    if len(args.reviewer_organization) > 160:
+        raise SystemExit("reviewer organization must be at most 160 characters")
     if not REVIEW_RECORD_RE.fullmatch(args.review_record_id):
         raise SystemExit("invalid review record id")
     if args.review_outcome != "APPROVED":
@@ -112,6 +114,10 @@ def sign(args: argparse.Namespace) -> int:
     if not notes_path.is_file() or notes_path.stat().st_size > 65536:
         raise SystemExit("review notes file is missing or exceeds 64 KiB")
     review_notes_sha256 = hashlib.sha256(notes_path.read_bytes()).hexdigest()
+    form_path = Path(args.review_form_file)
+    if not form_path.is_file() or form_path.stat().st_size > 1024 * 1024:
+        raise SystemExit("completed review form is missing or exceeds 1 MiB")
+    review_form_sha256 = hashlib.sha256(form_path.read_bytes()).hexdigest()
     private_path = Path(args.private_key_file)
     if private_path.stat().st_mode & 0o077:
         raise SystemExit("private key file permissions must be 0600")
@@ -127,8 +133,10 @@ def sign(args: argparse.Namespace) -> int:
         "review_record_id": args.review_record_id,
         "reviewer_name": args.reviewer_name.strip(),
         "reviewer_github_id": args.reviewer_github_id,
+        "reviewer_organization": args.reviewer_organization,
         "review_outcome": args.review_outcome,
         "review_notes_sha256": review_notes_sha256,
+        "review_form_sha256": review_form_sha256,
         "issued_at": now,
         "expires_at": now + args.ttl_seconds,
         "nonce": secrets.token_hex(16),
@@ -175,6 +183,7 @@ def main() -> int:
     signer.add_argument("--review-record-id", required=True)
     signer.add_argument("--reviewer-name", required=True)
     signer.add_argument("--reviewer-github-id", required=True)
+    signer.add_argument("--reviewer-organization", default="")
     signer.add_argument(
         "--review-outcome",
         required=True,
@@ -184,6 +193,11 @@ def main() -> int:
         "--review-notes-file",
         required=True,
         help="review findings/notes file whose digest is included in the signed claims",
+    )
+    signer.add_argument(
+        "--review-form-file",
+        required=True,
+        help="completed sign-off form whose digest is included in the signed claims",
     )
     signer.add_argument(
         "--diff-file",
