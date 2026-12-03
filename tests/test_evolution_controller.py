@@ -282,7 +282,7 @@ def test_release_rejects_untrusted_owner_and_wrong_release_subject(tmp_path, mon
     unknown = _signed_release_attestation(
         controller, run["run_id"], owner_id="unknown-owner"
     )
-    with pytest.raises(EvolutionError, match="owner_release_not_trusted"):
+    with pytest.raises(EvolutionError, match="release_owner_not_trusted"):
         controller.record_evidence(
             run["run_id"], "RELEASE",
             evidence("RELEASE", owner_attestation=unknown),
