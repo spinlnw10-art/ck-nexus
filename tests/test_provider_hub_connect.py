@@ -51,3 +51,22 @@ def test_provider_key_route_requires_access_token_when_configured(tmp_path: Path
             json={"key": "test-provider-secret-value"},
         )
         assert response.status_code == 401
+
+
+def test_provider_validation_does_not_return_exception_details(monkeypatch) -> None:
+    from urllib.error import URLError
+    from creator_app import provider_hub
+
+    def fail_request(*args, **kwargs):
+        raise URLError("sensitive traceback and credential material")
+
+    monkeypatch.setattr(provider_hub, "urlopen", fail_request)
+    result = provider_hub._validate_generic(
+        "test-secret", "https://api.groq.com/openai/v1/models"
+    )
+    assert result == {
+        "valid": False,
+        "error": "Provider validation unavailable",
+    }
+    assert "sensitive" not in str(result)
+    assert "test-secret" not in str(result)
