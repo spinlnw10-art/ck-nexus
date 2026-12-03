@@ -12,8 +12,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import creator_app.evolution.controller as controller_module
 from creator_app.council_authority.identity import IdentityVerifier
 from creator_app.evolution import STAGES, EvolutionController, EvolutionError
-from creator_app.evolution.verifier import ATTESTATION_ISSUER, IndependentVerifierRegistry
 from creator_app.evolution.release import RELEASE_ISSUER, OwnerReleaseRegistry
+from creator_app.evolution.verifier import ATTESTATION_ISSUER, IndependentVerifierRegistry
 
 BASE = "a" * 40
 CANDIDATE = "b" * 40
