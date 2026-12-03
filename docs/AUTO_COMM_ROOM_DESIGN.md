@@ -1,6 +1,6 @@
 # Auto-Communication Room Design (Minimal, Fail-Closed)
 
-Status: Implemented (minimal) — code + tests added; NOT production evidence, NO-GO remains.
+Status: Implemented (durable history + conflict/summary) — code + tests added; NOT production evidence, NO-GO remains.
 Date: 2026-12-03
 Scope: Minimal "room" for AI-to-AI auto-communication on the existing `AgentMessageBus`.
 No code changes in this phase.
@@ -171,7 +171,7 @@ Every response includes:
 ## 11. Out of scope / Blockers
 
 - **Scheduled/auto-triggered rooms**: out of scope (on-demand tool call only) to avoid runaway loops.
-- **Durable room persistence**: out of scope (in-memory bus history only); no new DB tables in minimal version.
+- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort, env `CKNEXUS_ROOM_DB`); status reads store first then bus.
 - **Cross-process/remote rooms**: out of scope; single MCP process only.
 - **Production promotion**: forbidden; NO-GO remains.
 - **Merge main / deploy**: forbidden without explicit approval.

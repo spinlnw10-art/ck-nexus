@@ -107,3 +107,15 @@ def test_auto_comm_room_redacts_secret_like_response_content():
     )
     assert "[REDACTED]" in redacted
     assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted
+
+
+def test_auto_comm_room_analyze_detects_conflict_and_consensus():
+    room = mcp_server.cknexus_auto_comm_room(
+        content="this is risky and unsafe", participants=["engineer", "guardian"]
+    )
+    analysis = mcp_server.cknexus_auto_comm_room_analyze(room["room_id"])
+    assert analysis["ok"] is True
+    assert analysis["conflict_detected"] is True
+    assert "risk" in analysis["conflict_signals"]
+    assert analysis["consensus"] is False
+    assert analysis["production_status"] == "NO-GO"

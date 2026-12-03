@@ -6,6 +6,7 @@ registered as handlers; this module never assumes a model is connected.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -42,7 +43,13 @@ class AgentMessageBus:
     adapter callback; API credentials must remain inside that adapter.
     """
 
-    def __init__(self, *, max_hops: int = 4, max_history: int = 500) -> None:
+    def __init__(
+        self,
+        *,
+        max_hops: int = 4,
+        max_history: int = 500,
+        on_record: Callable[[AgentMessage], None] | None = None,
+    ) -> None:
         if not 1 <= max_hops <= 20:
             raise ValueError("max_hops must be between 1 and 20")
         if max_history < 1:
@@ -52,6 +59,7 @@ class AgentMessageBus:
         self._handlers: dict[str, MessageHandler] = {}
         self._history: list[AgentMessage] = []
         self._seen_requests: dict[tuple[str, str, str], AgentMessage] = {}
+        self._on_record = on_record
 
     def register(self, agent_id: str, handler: MessageHandler) -> None:
         agent_id = agent_id.strip()
@@ -170,3 +178,8 @@ class AgentMessageBus:
         overflow = len(self._history) - self.max_history
         if overflow > 0:
             del self._history[:overflow]
+        callback = getattr(self, "_on_record", None)
+        if callable(callback):
+            with contextlib.suppress(Exception):
+                # Persistence must never break in-memory messaging.
+                callback(message)

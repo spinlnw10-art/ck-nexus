@@ -1284,8 +1284,16 @@ def cknexus_auto_comm_room(
     if len(idempotency_key) > _TASK_ID_MAX_CHARS:
         return _task_result_error("INVALID_INPUT", "idempotency_key exceeds the maximum length")
 
+    from creator_app.ai_team.room_store import get_room_store
+
     internal_bus = get_system().team.message_bus
     external_bus = _auto_comm_external_bus()
+
+    # Attach durable persistence (best-effort, never override an existing sink).
+    store = get_room_store()
+    for _bus in (internal_bus, external_bus):
+        if _bus is not None and getattr(_bus, "_on_record", None) is None:
+            _bus._on_record = store.append
 
     internal_registered = set(internal_bus.status().get("registered_agents", []))
     external_registered: set[str] = set()
@@ -1391,27 +1399,36 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
     except (ValueError, OverflowError) as exc:
         return _task_result_error("INVALID_INPUT", str(exc))
 
+    from creator_app.ai_team.room_store import get_room_store
+
+    store = get_room_store()
     internal_bus = get_system().team.message_bus
     external_bus = _auto_comm_external_bus()
 
     messages: list[dict[str, Any]] = []
-    for bus in (internal_bus, external_bus):
-        if bus is None:
-            continue
-        for message in bus.history(conversation_id=room_id):
-            messages.append(
-                {
-                    "message_id": message.message_id,
-                    "conversation_id": message.conversation_id,
-                    "correlation_id": message.correlation_id,
-                    "sender": message.sender,
-                    "recipient": message.recipient,
-                    "kind": message.kind,
-                    "content": _auto_comm_redact(message.content),
-                    "hop_count": message.hop_count,
-                    "created_at": message.created_at,
-                }
-            )
+    stored = store.history(room_id)
+    source_messages = stored if stored else None
+    if source_messages is None:
+        collected: list[Any] = []
+        for bus in (internal_bus, external_bus):
+            if bus is None:
+                continue
+            collected.extend(bus.history(conversation_id=room_id))
+        source_messages = tuple(collected)
+    for message in source_messages:
+        messages.append(
+            {
+                "message_id": message.message_id,
+                "conversation_id": message.conversation_id,
+                "correlation_id": message.correlation_id,
+                "sender": message.sender,
+                "recipient": message.recipient,
+                "kind": message.kind,
+                "content": _auto_comm_redact(message.content),
+                "hop_count": message.hop_count,
+                "created_at": message.created_at,
+            }
+        )
 
     messages = messages[-100:]
 
@@ -1424,6 +1441,104 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
         "external_agents": (
             external_bus.status().get("registered_agents", []) if external_bus is not None else []
         ),
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+
+CONFLICT_KEYWORDS = frozenset(
+    {
+        "disagree",
+        "conflict",
+        "risk",
+        "danger",
+        "unsafe",
+        "not safe",
+        "oppose",
+        "contradict",
+        "warning",
+        "error",
+        "fail",
+    }
+)
+
+
+def _auto_comm_detect_conflicts(texts: list[str]) -> tuple[bool, list[str]]:
+    lowered = [t.lower() for t in texts]
+    signals: list[str] = []
+    for keyword in CONFLICT_KEYWORDS:
+        if any(keyword in text for text in lowered):
+            signals.append(keyword)
+    return bool(signals), signals
+
+
+@mcp.tool()
+def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
+    """Analyze a room for conflicts/consensus (heuristic, read-only)."""
+    from creator_app.ai_team.room_store import get_room_store
+
+    try:
+        room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    store = get_room_store()
+    history = store.history(room_id)
+    response_contents = [m.content for m in history if m.kind in {"response", "error"}]
+    conflict_detected, signals = _auto_comm_detect_conflicts(response_contents)
+    consensus = (not conflict_detected) and len(response_contents) > 0
+
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "message_count": len(history),
+        "response_count": len(response_contents),
+        "participants": sorted({m.sender for m in history if m.sender}),
+        "conflict_detected": conflict_detected,
+        "conflict_signals": signals,
+        "consensus": consensus,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
+    """Summarize a room (heuristic, read-only)."""
+    from creator_app.ai_team.room_store import get_room_store
+
+    try:
+        room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    store = get_room_store()
+    history = store.history(room_id)
+    participants = sorted({m.sender for m in history if m.sender})
+    response_count = sum(1 for m in history if m.kind in {"response", "error"})
+    conflict_detected, signals = _auto_comm_detect_conflicts(
+        [m.content for m in history if m.kind in {"response", "error"}]
+    )
+    summary = (
+        f"Room {room_id}: {len(history)} messages from {len(participants)} participants; "
+        f"{response_count} responses; conflict={conflict_detected}; "
+        f"consensus={not conflict_detected and response_count > 0}."
+    )
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "summary": summary,
+        "message_count": len(history),
+        "response_count": response_count,
+        "participants": participants,
+        "conflict_detected": conflict_detected,
+        "conflict_signals": signals,
+        "consensus": (not conflict_detected) and response_count > 0,
         "production_status": "NO-GO",
         "external_mutation_authorized": False,
         "release_evidence": False,
