@@ -7,8 +7,10 @@ still required for production use.
 """
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
