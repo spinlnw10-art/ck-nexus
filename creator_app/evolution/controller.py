@@ -157,6 +157,11 @@ class EvolutionController:
             "run_id": run_id,
             "title": title,
             "objective": objective,
+            "creator_identity": {
+                "agent_id": creator.agent_id,
+                "service_id": creator.service_id,
+                "role": creator.role,
+            },
             "created_at": _now(),
             "updated_at": _now(),
             "baseline_sha": source_sha,
