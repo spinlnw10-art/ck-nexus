@@ -114,6 +114,17 @@ def test_pipeline_rejects_failed_test_and_security_gates(tmp_path, monkeypatch):
     bad = evidence("SECURITY", secret_scan="FAIL")
     with pytest.raises(EvolutionError, match="security_gate"):
         controller._validate_stage_payload("SECURITY", bad)
+    bad = evidence("SANDBOX", baseline_sha="d" * 40)
+    with pytest.raises(EvolutionError, match="sandbox_baseline_sha_mismatch"):
+        controller._validate_stage_payload("SANDBOX", bad)
+    bad = evidence("PULL_REQUEST", required_checks=[{"name": "unrelated", "conclusion": "success"}])
+    with pytest.raises(EvolutionError, match="required_github_checks"):
+        controller._validate_stage_payload("PULL_REQUEST", bad)
+    bad = evidence("PULL_REQUEST", required_checks=evidence("PULL_REQUEST")["required_checks"] + [{"name": "test", "conclusion": "failure"}])
+    with pytest.raises(EvolutionError, match="required_github_checks"):
+        controller._validate_stage_payload("PULL_REQUEST", bad)
+    with pytest.raises(EvolutionError, match="independent_verifier_authentication_unavailable"):
+        controller._validate_stage_payload("VERIFY", evidence("VERIFY"))
 
 
 def test_pipeline_rejects_noncanonical_run_ids(tmp_path, monkeypatch):
@@ -163,35 +174,24 @@ def test_advance_cannot_skip_next_stage_without_evidence(tmp_path, monkeypatch):
         controller.advance(run["run_id"])
 
 
-def test_complete_pipeline_requires_each_gate_and_stops_at_release_eligibility(
+def test_pipeline_stops_at_verify_until_authenticated_independent_verifier_exists(
     tmp_path, monkeypatch
 ):
     controller = make_controller(tmp_path, monkeypatch)
     run = make_run(controller)
-    baseline_stages = {"DISCOVERY", "RESEARCH", "DESIGN", "SANDBOX"}
-    candidate_stages = {
-        "IMPLEMENT", "TEST", "SECURITY", "GITHUB_CANDIDATE",
-        "PULL_REQUEST", "VERIFY", "RELEASE",
-    }
-    for stage in STAGES:
-        assert stage in baseline_stages or stage in candidate_stages
+    for stage in STAGES[:STAGES.index("VERIFY")]:
         controller.record_evidence(run["run_id"], stage, evidence(stage))
         advanced = controller.advance(run["run_id"])
-        if stage == "GITHUB_CANDIDATE":
-            assert advanced["status"] == "PR_OPENED"
-            assert advanced["current_stage"] == "PULL_REQUEST"
-        if stage == "PULL_REQUEST":
-            assert advanced["status"] == "PR_CHECKS_PASSED"
-            assert advanced["current_stage"] == "VERIFY"
-        if stage == "VERIFY":
-            assert advanced["status"] == "INDEPENDENTLY_VERIFIED"
-            assert advanced["current_stage"] == "RELEASE"
+    assert advanced["status"] == "PR_CHECKS_PASSED"
+    assert advanced["current_stage"] == "VERIFY"
+    with pytest.raises(EvolutionError, match="independent_verifier_authentication_unavailable"):
+        controller.record_evidence(run["run_id"], "VERIFY", evidence("VERIFY"))
     final = controller.status(run["run_id"])
-    assert final["status"] == "RELEASE_ELIGIBLE"
-    assert final["current_stage"] == "COMPLETE"
+    assert final["status"] == "PR_CHECKS_PASSED"
+    assert final["current_stage"] == "VERIFY"
+    assert final["stages"]["VERIFY"]["state"] == "PENDING"
     assert final["authority"]["auto_merge"] is False
     assert final["authority"]["auto_deploy"] is False
-
 
 def test_controller_uses_parameterized_sqlite_queries(tmp_path, monkeypatch):
     controller = make_controller(tmp_path, monkeypatch)
