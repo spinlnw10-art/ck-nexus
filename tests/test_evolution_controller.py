@@ -51,9 +51,9 @@ def evidence(stage, **overrides):
         "diff_sha256": "c" * 64,
         "head_sha": CANDIDATE,
         "required_checks": [
-            {"name": "test", "conclusion": "success"},
-            {"name": "preflight", "conclusion": "success"},
-            {"name": "attack-regression", "conclusion": "success"},
+            {"name": "test", "conclusion": "success", "head_sha": CANDIDATE},
+            {"name": "preflight", "conclusion": "success", "head_sha": CANDIDATE},
+            {"name": "attack-regression", "conclusion": "success", "head_sha": CANDIDATE},
         ],
         "pr_url": "https://github.com/example/repo/pull/1",
         "candidate_branch": "feature/evolution-test",
@@ -117,7 +117,21 @@ def test_pipeline_rejects_failed_test_and_security_gates(tmp_path, monkeypatch):
     bad = evidence("SANDBOX", baseline_sha="d" * 40)
     with pytest.raises(EvolutionError, match="sandbox_baseline_sha_mismatch"):
         controller._validate_stage_payload("SANDBOX", bad)
-    bad = evidence("PULL_REQUEST", required_checks=[{"name": "unrelated", "conclusion": "success"}])
+    bad = evidence(
+        "PULL_REQUEST",
+        required_checks=[
+            {"name": "unrelated", "conclusion": "success", "head_sha": CANDIDATE}
+        ],
+    )
+    with pytest.raises(EvolutionError, match="required_github_checks"):
+        controller._validate_stage_payload("PULL_REQUEST", bad)
+    bad = evidence(
+        "PULL_REQUEST",
+        required_checks=[
+            {**item, "head_sha": BASE}
+            for item in evidence("PULL_REQUEST")["required_checks"]
+        ],
+    )
     with pytest.raises(EvolutionError, match="required_github_checks"):
         controller._validate_stage_payload("PULL_REQUEST", bad)
     failed_checks = evidence("PULL_REQUEST")["required_checks"] + [
