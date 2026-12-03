@@ -96,6 +96,10 @@ The reviewer must independently obtain and inspect the exact PR diff. The signer
 
 The command emits the complete JSON evidence object for the VERIFY stage. Transfer that signed JSON to the CK-NEXUS host over an approved secure channel and record it with scripts/evolution_controller.py record --run-id EVO_RUN_ID --stage VERIFY. The one-time nonce is committed in the same SQLite transaction as the evidence. A successful VERIFY advances only to RELEASE; it does not merge, deploy, or authorize production changes. RELEASE still requires a separate owner approval and current Q10-Q16 evidence.
 
+## Development and independent-review sign-off
+
+Use [Development and Independent Review Sign-off](DEVELOPMENT_INDEPENDENT_REVIEW_SIGNOFF.md) for a candidate-specific human record. It separates developer attribution, independent reviewer outcome, evidence references, and final owner release authorization. Only an APPROVED review may produce the controller's VERIFIED Ed25519 attestation; conditional approval, requested changes, and rejection remain non-passing until a fresh candidate is reviewed. The human form does not replace cryptographic verification, current CI evidence, or the separate RELEASE gate.
+
 ## Integration boundaries
 
 - `creator_app/global_knowledge` and SearXNG: discovery and provenance.
