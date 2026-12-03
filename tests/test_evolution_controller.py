@@ -9,11 +9,10 @@ import uuid
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from creator_app.council_authority.identity import IdentityVerifier
-from creator_app.evolution.verifier import ATTESTATION_ISSUER, IndependentVerifierRegistry
-
 import creator_app.evolution.controller as controller_module
+from creator_app.council_authority.identity import IdentityVerifier
 from creator_app.evolution import STAGES, EvolutionController, EvolutionError
+from creator_app.evolution.verifier import ATTESTATION_ISSUER, IndependentVerifierRegistry
 
 BASE = "a" * 40
 CANDIDATE = "b" * 40
