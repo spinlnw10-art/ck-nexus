@@ -38,7 +38,8 @@ def _keygen(tmp_path: Path) -> tuple[str, Path, Path]:
     )
     payload = json.loads(result.stdout)
     assert payload["key_id"] == "reviewer-test"
-    assert "private_key" not in result.stdout
+    assert payload.get("private_key") is None
+    assert payload["private_key_file"] == str(private_path)
     assert private_path.stat().st_mode & 0o777 == 0o600
     assert public_path.stat().st_mode & 0o777 == 0o644
     return payload["public_key"], private_path, public_path
