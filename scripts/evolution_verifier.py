@@ -33,7 +33,7 @@ def _write_private(path: Path, raw: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "wb") as stream:
-        stream.write(_b64(raw).encode("ascii") + b"\\n")
+        stream.write(_b64(raw).encode("ascii") + b"\n")
 
 
 def keygen(args: argparse.Namespace) -> int:
@@ -51,7 +51,7 @@ def keygen(args: argparse.Namespace) -> int:
     private_path, public_path = Path(args.private_key_out), Path(args.public_key_out)
     _write_private(private_path, raw_private)
     public_path.parent.mkdir(parents=True, exist_ok=True)
-    public_path.write_text(_b64(raw_public) + "\\n", encoding="ascii")
+    public_path.write_text(_b64(raw_public) + "\n", encoding="ascii")
     try:
         public_path.chmod(0o644)
     except OSError:
