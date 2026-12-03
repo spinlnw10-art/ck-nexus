@@ -13,6 +13,7 @@ import creator_app.evolution.controller as controller_module
 from creator_app.council_authority.identity import IdentityVerifier
 from creator_app.evolution import STAGES, EvolutionController, EvolutionError
 from creator_app.evolution.verifier import ATTESTATION_ISSUER, IndependentVerifierRegistry
+from creator_app.evolution.release import RELEASE_ISSUER, OwnerReleaseRegistry
 
 BASE = "a" * 40
 CANDIDATE = "b" * 40
@@ -22,6 +23,7 @@ def make_controller(tmp_path, monkeypatch):
     monkeypatch.setattr(controller_module, "DB_PATH", tmp_path / "evolution.sqlite3")
     identity_verifier = IdentityVerifier(b"i" * 32)
     reviewer_key = Ed25519PrivateKey.generate()
+    owner_release_key = Ed25519PrivateKey.generate()
     controller = EvolutionController(
         identity_verifier=identity_verifier,
         verifier_registry=IndependentVerifierRegistry(
@@ -30,8 +32,12 @@ def make_controller(tmp_path, monkeypatch):
                 "owner-1": reviewer_key.public_key(),
             }
         ),
+        owner_release_registry=OwnerReleaseRegistry(
+            {"owner-1": owner_release_key.public_key()}
+        ),
     )
     controller._test_reviewer_key = reviewer_key
+    controller._test_owner_release_key = owner_release_key
     return controller
 
 
@@ -86,7 +92,7 @@ def evidence(stage, **overrides):
         "base_branch": "main",
         "draft": True,
         "release_subject_sha": CANDIDATE,
-        "owner_approval": True,
+        "owner_attestation": {},
         "q10_q16": {f"Q{i}": "PASS" for i in range(10, 17)},
     }
     payload.update(overrides)
@@ -189,15 +195,106 @@ def test_pipeline_detects_tampered_evidence_before_advancing(tmp_path, monkeypat
         controller.advance(run["run_id"])
 
 
-def test_release_requires_owner_approval_and_every_current_release_gate(tmp_path, monkeypatch):
+def test_release_requires_signed_owner_authorization_and_every_current_gate(
+    tmp_path, monkeypatch
+):
     controller = make_controller(tmp_path, monkeypatch)
     payload = evidence("RELEASE")
-    with pytest.raises(EvolutionError, match="explicit_owner"):
-        controller._validate_stage_payload("RELEASE", {**payload, "owner_approval": False})
+    with pytest.raises(EvolutionError, match="owner_release_attestation_required"):
+        controller._validate_stage_payload(
+            "RELEASE", {**payload, "owner_attestation": None}
+        )
     incomplete = {**payload, "q10_q16": {"Q10": "PASS"}}
     with pytest.raises(EvolutionError, match="q10_q16"):
         controller._validate_stage_payload("RELEASE", incomplete)
     controller._validate_stage_payload("RELEASE", payload)
+
+
+def _signed_release_attestation(
+    controller, run_id, *, owner_id="owner-1", nonce=None,
+    release_subject_sha=CANDIDATE, q10_q16=None,
+):
+    gates = q10_q16 or {f"Q{i}": "PASS" for i in range(10, 17)}
+    now = int(time.time())
+    gates_digest = __import__("hashlib").sha256(
+        json.dumps(gates, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+    ).hexdigest()
+    claims = {
+        "iss": RELEASE_ISSUER,
+        "sub": owner_id,
+        "aud": run_id,
+        "stage": "RELEASE",
+        "release_subject_sha": release_subject_sha,
+        "q10_q16_sha256": gates_digest,
+        "result": "AUTHORIZED",
+        "authorization_record_id": "CKNEXUS-RELEASE-TEST-001",
+        "owner_name": "Project Owner",
+        "owner_github_id": owner_id,
+        "issued_at": now,
+        "expires_at": now + 300,
+        "nonce": nonce or uuid.uuid4().hex,
+    }
+    canonical = json.dumps(
+        claims, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+    signature = base64.urlsafe_b64encode(
+        controller._test_owner_release_key.sign(canonical)
+    ).rstrip(b"=").decode("ascii")
+    return {"key_id": owner_id, "claims": claims, "signature": signature}
+
+
+def test_release_records_signed_owner_identity_and_consumes_nonce(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    _advance_to_verify(controller, run)
+    reviewer_attestation = _signed_attestation(controller, run["run_id"])
+    controller.record_evidence(
+        run["run_id"], "VERIFY", _verify_payload(reviewer_attestation)
+    )
+    controller.advance(run["run_id"])
+    gates = {f"Q{i}": "PASS" for i in range(10, 17)}
+    owner_attestation = _signed_release_attestation(
+        controller, run["run_id"], q10_q16=gates
+    )
+    release_payload = evidence(
+        "RELEASE", q10_q16=gates, owner_attestation=owner_attestation
+    )
+    recorded = controller.record_evidence(run["run_id"], "RELEASE", release_payload)
+    release_evidence = recorded["stages"]["RELEASE"]["evidence"]
+    assert release_evidence["owner_id"] == "owner-1"
+    assert release_evidence["owner_name"] == "Project Owner"
+    assert release_evidence["authorization_record_id"] == "CKNEXUS-RELEASE-TEST-001"
+    assert len(release_evidence["q10_q16_sha256"]) == 64
+    completed = controller.advance(run["run_id"])
+    assert completed["status"] == "RELEASE_ELIGIBLE"
+    assert completed["current_stage"] == "COMPLETE"
+
+
+def test_release_rejects_untrusted_owner_and_wrong_release_subject(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    _advance_to_verify(controller, run)
+    reviewer_attestation = _signed_attestation(controller, run["run_id"])
+    controller.record_evidence(
+        run["run_id"], "VERIFY", _verify_payload(reviewer_attestation)
+    )
+    controller.advance(run["run_id"])
+    unknown = _signed_release_attestation(
+        controller, run["run_id"], owner_id="unknown-owner"
+    )
+    with pytest.raises(EvolutionError, match="owner_release_not_trusted"):
+        controller.record_evidence(
+            run["run_id"], "RELEASE",
+            evidence("RELEASE", owner_attestation=unknown),
+        )
+    wrong_subject = _signed_release_attestation(
+        controller, run["run_id"], release_subject_sha="c" * 40
+    )
+    with pytest.raises(EvolutionError, match="release_claims_binding_mismatch"):
+        controller.record_evidence(
+            run["run_id"], "RELEASE",
+            evidence("RELEASE", owner_attestation=wrong_subject),
+        )
 
 
 def test_implementation_requires_full_candidate_sha(tmp_path, monkeypatch):
