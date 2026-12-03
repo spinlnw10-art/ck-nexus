@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,61 @@ import pytest
 from creator_app.agnes.execution.sandbox import SandboxViolation
 from creator_app.brain.workspace_worker import WorkspaceCodeWorker
 from creator_app.provider_router import ProviderKind, ProviderSelection
+
+
+class InProcessTestRunner:
+    backend_name = "test_in_process"
+
+    async def run(self, *, workspace, execution_id, command, timeout_seconds):
+        args = [
+            str(workspace / value.removeprefix("/workspace/"))
+            if value.startswith("/workspace/")
+            else value
+            for value in command
+        ]
+        if args[0] == "python":
+            args[0] = sys.executable
+        try:
+            result = subprocess.run(
+                args,
+                cwd=workspace,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=timeout_seconds,
+            )
+        except subprocess.TimeoutExpired as exc:
+            return type(
+                "SandboxResult",
+                (),
+                {
+                    "returncode": -1,
+                    "stdout": exc.stdout or "",
+                    "stderr": exc.stderr or "",
+                    "timed_out": True,
+                    "output_limited": False,
+                },
+            )()
+        return type(
+            "SandboxResult",
+            (),
+            {
+                "returncode": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "timed_out": False,
+                "output_limited": False,
+            },
+        )()
+
+
+def _worker(root, provider, workspace_root):
+    return WorkspaceCodeWorker(
+        repository_root=root,
+        provider_router=provider,
+        workspace_root=workspace_root,
+        sandbox_runner=InProcessTestRunner(),
+    )
 
 
 class FakeProviderRouter:
@@ -41,9 +97,7 @@ async def test_local_patch_is_applied_only_inside_allowlisted_workspace(tmp_path
     root, baseline = _git_repo(tmp_path)
     patch = "--- a/src/demo.py\n+++ b/src/demo.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
     provider = FakeProviderRouter(patch)
-    worker = WorkspaceCodeWorker(
-        repository_root=root, provider_router=provider, workspace_root=tmp_path / "sandbox"
-    )
+    worker = _worker(root, provider, tmp_path / "sandbox")
     candidate = await worker.implement(
         task="Change VALUE from 1 to 2",
         analysis={"finding": "one-line constant update"},
@@ -71,11 +125,7 @@ async def test_local_patch_is_applied_only_inside_allowlisted_workspace(tmp_path
 async def test_model_patch_outside_allowlist_is_rejected_and_workspace_discarded(tmp_path):
     root, baseline = _git_repo(tmp_path)
     patch = "--- a/README.md\n+++ b/README.md\n@@ -0,0 +1 @@\n+unauthorized\n"
-    worker = WorkspaceCodeWorker(
-        repository_root=root,
-        provider_router=FakeProviderRouter(patch),
-        workspace_root=tmp_path / "sandbox",
-    )
+    worker = _worker(root, FakeProviderRouter(patch), tmp_path / "sandbox")
     with pytest.raises(SandboxViolation, match="patch_path_not_allowlisted"):
         await worker.implement(
             task="Touch README",
@@ -113,9 +163,7 @@ async def test_source_context_with_secret_pattern_is_not_sent_to_local_model(tmp
     provider = FakeProviderRouter(
         "--- a/src/demo.py\n+++ b/src/demo.py\n@@ -1 +1 @@\n-TOKEN = 'x'\n+TOKEN = 'y'\n"
     )
-    worker = WorkspaceCodeWorker(
-        repository_root=root, provider_router=provider, workspace_root=tmp_path / "sandbox"
-    )
+    worker = _worker(root, provider, tmp_path / "sandbox")
     with pytest.raises(SandboxViolation, match="secret_pattern_in_source_context"):
         await worker.implement(
             task="change token",
@@ -153,11 +201,7 @@ async def test_compile_check_rejects_future_import_moved_below_generated_code(tm
         " from __future__ import annotations\n"
         " VALUE = 1\n"
     )
-    worker = WorkspaceCodeWorker(
-        repository_root=root,
-        provider_router=FakeProviderRouter(patch),
-        workspace_root=tmp_path / "sandbox",
-    )
+    worker = _worker(root, FakeProviderRouter(patch), tmp_path / "sandbox")
     with pytest.raises(SandboxViolation, match="workspace_syntax_check_failed"):
         await worker.implement(
             task="insert a constant before imports",

@@ -40,6 +40,7 @@ class WorkspaceCodeWorker:
         repository_root: str | Path,
         provider_router: ProviderRouter,
         workspace_root: str | Path | None = None,
+        sandbox_runner: Any | None = None,
     ) -> None:
         self.repository_root = Path(repository_root).resolve()
         self.provider_router = provider_router
@@ -51,7 +52,12 @@ class WorkspaceCodeWorker:
             require_namespace=True,
         )
         self.workspaces = SandboxWorkspaceManager(self.policy)
-        self.runner = LinuxNamespaceRunner(self.policy)
+        if sandbox_runner is not None and (
+            not callable(getattr(sandbox_runner, "run", None))
+            or not isinstance(getattr(sandbox_runner, "backend_name", None), str)
+        ):
+            raise TypeError("sandbox_runner must expose run() and backend_name")
+        self.runner = sandbox_runner or LinuxNamespaceRunner(self.policy)
 
     async def implement(
         self,
