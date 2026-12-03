@@ -119,40 +119,22 @@ PrLookup = Callable[[str], "dict[str, object] | None"]
 
 
 def _load_json(path: Path) -> dict[str, object] | None:
-    """Read a JSON evidence file without following a symlink outside its folder."""
+    """Read one fixed evidence file without following a file symlink."""
+    descriptor = None
     try:
-        parent = path.parent.resolve()
-        resolved = path.resolve()
-        resolved.relative_to(parent)
-        data = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, RuntimeError, ValueError):
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
+            return None
+        descriptor = os.open(path, flags)
+        with os.fdopen(descriptor, "r", encoding="utf-8") as handle:
+            descriptor = None
+            data = json.load(handle)
+    except (OSError, ValueError):
         return None
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
     return data if isinstance(data, dict) else None
-
-
-def _confined_evidence_dir(value: object) -> Path:
-    """Resolve an evidence path and keep it inside the repository."""
-    root = REPO_ROOT.resolve()
-    candidate = Path(str(value or "evidence"))
-    if not candidate.is_absolute():
-        candidate = root / candidate
-    try:
-        resolved = candidate.resolve()
-        resolved.relative_to(root)
-        return resolved
-    except (OSError, RuntimeError, ValueError):
-        fallback = (root / "evidence").resolve()
-        try:
-            fallback.relative_to(root)
-        except (OSError, RuntimeError, ValueError):
-            return root
-        return fallback
-
-
-def _evidence_root(explicit: object) -> Path:
-    """Resolve explicit and environment-provided paths inside the repository."""
-    value = explicit if explicit is not None else os.getenv("CKNEXUS_EVIDENCE_DIR")
-    return _confined_evidence_dir(value)
 
 
 def _git_head() -> str | None:
@@ -333,14 +315,13 @@ def _gate_step(
 
 def collect(
     *,
-    evidence_dir: object = None,
     head_sha: str | None = None,
     subject: str | None = None,
     pr_lookup: PrLookup | None = None,
     branch: str = DEFAULT_BRANCH,
 ) -> list[ProductionStep]:
     """Collect the ordered steps from their real readers, fail-closed."""
-    evidence_root = _evidence_root(evidence_dir)
+    evidence_root = REPO_ROOT / "evidence"
     current = head_sha if head_sha is not None else _git_head()
     if subject is None:
         subject = os.getenv("CKNEXUS_RELEASE_SUBJECT") or None

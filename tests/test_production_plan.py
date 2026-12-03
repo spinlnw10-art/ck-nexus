@@ -21,15 +21,16 @@ def write_evidence(directory: Path, gate: str, **fields: object) -> None:
         "production_promotion_allowed": True,
         **fields,
     }
+    evidence_dir = directory / "evidence"
+    evidence_dir.mkdir(exist_ok=True)
     name = production_plan.EVIDENCE_FILES[gate]
-    (directory / name).write_text(json.dumps(data), encoding="utf-8")
+    (evidence_dir / name).write_text(json.dumps(data), encoding="utf-8")
 
 
 def collect(directory: Path, pr: dict[str, object] | None = None, **kwargs: object):
     # Treat the temporary directory as the isolated repository root for tests.
     with patch.object(production_plan, "REPO_ROOT", directory.resolve()):
         return production_plan.collect(
-            evidence_dir=directory,
             head_sha=kwargs.pop("head_sha", HEAD),
             subject=kwargs.pop("subject", SUBJECT),
             pr_lookup=lambda branch: pr,
@@ -47,7 +48,9 @@ def test_missing_evidence_and_pr_never_report_done(tmp_path):
 
 
 def test_unreadable_evidence_json_is_unknown(tmp_path):
-    (tmp_path / production_plan.EVIDENCE_FILES["Q10"]).write_text("{", "utf-8")
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
+    (evidence_dir / production_plan.EVIDENCE_FILES["Q10"]).write_text("{", "utf-8")
 
     steps = collect(tmp_path)
     q10 = next(step for step in steps if step.step_id == "Q10")
@@ -166,35 +169,19 @@ def test_subject_for_rejects_invalid_sha():
     assert production_plan.subject_for("f" * 40) is None
 
 
-
-def test_evidence_directory_rejects_parent_traversal(tmp_path, monkeypatch):
-    root = tmp_path / "repo"
-    root.mkdir()
-    monkeypatch.setattr(production_plan, "REPO_ROOT", root)
-
-    resolved = production_plan._confined_evidence_dir("../outside")
-
-    assert resolved == (root / "evidence").resolve()
-
-
-def test_evidence_directory_rejects_symlink_escape(tmp_path, monkeypatch):
-    root = tmp_path / "repo"
-    root.mkdir()
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (root / "escape").symlink_to(outside, target_is_directory=True)
-    monkeypatch.setattr(production_plan, "REPO_ROOT", root)
-
-    resolved = production_plan._confined_evidence_dir("escape")
-
-    assert resolved == (root / "evidence").resolve()
-
-
-def test_evidence_file_rejects_symlink_escape(tmp_path):
-    safe_dir = tmp_path / "evidence"
-    safe_dir.mkdir()
+def test_evidence_file_rejects_symlink(tmp_path, monkeypatch):
+    evidence_dir = tmp_path / "evidence"
+    evidence_dir.mkdir()
     outside = tmp_path / "outside.json"
     outside.write_text('{"result": "PASS"}', encoding="utf-8")
-    (safe_dir / "Q10.json").symlink_to(outside)
+    evidence_path = evidence_dir / production_plan.EVIDENCE_FILES["Q10"]
+    evidence_path.symlink_to(outside)
+    monkeypatch.setattr(production_plan, "REPO_ROOT", tmp_path)
 
-    assert production_plan._load_json(safe_dir / "Q10.json") is None
+    steps = production_plan.collect(
+        head_sha=HEAD,
+        subject=SUBJECT,
+        pr_lookup=lambda branch: None,
+    )
+    q10 = next(step for step in steps if step.step_id == "Q10")
+    assert q10.state == "UNKNOWN"
