@@ -3,11 +3,9 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
+import sys
 
 from creator_app.evolution import EvolutionController, EvolutionError
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def main() -> int:
@@ -17,27 +15,33 @@ def main() -> int:
     create.add_argument("--title", required=True)
     create.add_argument("--objective", required=True)
     create.add_argument("--source-sha", required=True)
-    record = commands.add_parser("record", help="record evidence for the current stage")
+    record = commands.add_parser("record", help="record JSON evidence for the current stage")
     record.add_argument("--run-id", required=True)
     record.add_argument("--stage", required=True)
+    record.add_argument(
+        "--evidence-json",
+        help="JSON object; if omitted, read the JSON object from standard input",
+    )
     advance = commands.add_parser("advance", help="advance only when current evidence is valid")
     advance.add_argument("--run-id", required=True)
     status = commands.add_parser("status", help="show a run")
     status.add_argument("--run-id", required=True)
     args = parser.parse_args()
-    controller = EvolutionController(ROOT)
+    controller = EvolutionController()
     try:
         if args.command == "create":
             result = controller.create(
                 title=args.title, objective=args.objective, source_sha=args.source_sha
             )
         elif args.command == "record":
-            result = controller.record_evidence(args.run_id, args.stage)
+            raw = args.evidence_json if args.evidence_json is not None else sys.stdin.read()
+            payload = json.loads(raw)
+            result = controller.record_evidence(args.run_id, args.stage, payload)
         elif args.command == "advance":
             result = controller.advance(args.run_id)
         else:
             result = controller.status(args.run_id)
-    except EvolutionError as exc:
+    except (EvolutionError, json.JSONDecodeError) as exc:
         parser.exit(2, f"evolution_controller: {exc}\n")
     print(json.dumps(result, indent=2, sort_keys=True))
     return 0

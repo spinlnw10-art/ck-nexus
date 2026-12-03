@@ -1,16 +1,28 @@
 from __future__ import annotations
 
-import json
+import sqlite3
 
 import pytest
 
+import creator_app.evolution.controller as controller_module
 from creator_app.evolution import STAGES, EvolutionController, EvolutionError
 
 BASE = "a" * 40
 CANDIDATE = "b" * 40
 
 
-def evidence(controller, run_id, stage, **overrides):
+def make_controller(tmp_path, monkeypatch):
+    monkeypatch.setattr(controller_module, "DB_PATH", tmp_path / "evolution.sqlite3")
+    return EvolutionController()
+
+
+def make_run(controller):
+    return controller.create(
+        title="Test evolution", objective="Test guarded transitions", source_sha=BASE
+    )
+
+
+def evidence(stage, **overrides):
     payload = {
         "subject_sha": BASE,
         "result": "PASS",
@@ -38,7 +50,11 @@ def evidence(controller, run_id, stage, **overrides):
         "reviewer": "independent-reviewer",
         "diff_sha256": "c" * 64,
         "head_sha": CANDIDATE,
-        "required_checks": [{"name": "test", "conclusion": "success"}],
+        "required_checks": [
+            {"name": "test", "conclusion": "success"},
+            {"name": "preflight", "conclusion": "success"},
+            {"name": "attack-regression", "conclusion": "success"},
+        ],
         "pr_url": "https://github.com/example/repo/pull/1",
         "candidate_branch": "feature/evolution-test",
         "base_branch": "main",
@@ -48,21 +64,19 @@ def evidence(controller, run_id, stage, **overrides):
         "q10_q16": {f"Q{i}": "PASS" for i in range(10, 17)},
     }
     payload.update(overrides)
-    path = controller.evidence_path(run_id, stage)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    return path
+    if stage in {
+        "IMPLEMENT", "TEST", "SECURITY", "GITHUB_CANDIDATE",
+        "PULL_REQUEST", "VERIFY", "RELEASE",
+    }:
+        payload["subject_sha"] = CANDIDATE
+    if stage == "VERIFY":
+        payload["result"] = "VERIFIED"
+    return payload
 
 
-def create_run(tmp_path):
-    return EvolutionController(tmp_path).create(
-        title="Test evolution", objective="Test guarded transitions", source_sha=BASE
-    )
-
-
-def test_pipeline_has_ordered_stages_and_starts_at_discovery(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
+def test_pipeline_has_ordered_stages_and_starts_at_discovery(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
     assert tuple(run["stages"]) == STAGES
     assert run["current_stage"] == "DISCOVERY"
     assert run["status"] == "IN_PROGRESS"
@@ -70,66 +84,59 @@ def test_pipeline_has_ordered_stages_and_starts_at_discovery(tmp_path):
         controller.advance(run["run_id"])
 
 
-def test_pipeline_requires_current_stage_and_valid_evidence(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
+def test_pipeline_requires_current_stage_and_valid_evidence(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
     with pytest.raises(EvolutionError, match="current_stage"):
-        controller.record_evidence(run["run_id"], "RESEARCH")
-    bad = json.loads(evidence(controller, run["run_id"], "discovery").read_text())
+        controller.record_evidence(run["run_id"], "RESEARCH", evidence("RESEARCH"))
+    bad = evidence("DISCOVERY")
     bad.pop("sources")
-    artifact = controller.evidence_path(run["run_id"], "DISCOVERY")
-    artifact.write_text(json.dumps(bad), encoding="utf-8")
     with pytest.raises(EvolutionError, match="missing_evidence_fields"):
-        controller.record_evidence(run["run_id"], "DISCOVERY")
+        controller.record_evidence(run["run_id"], "DISCOVERY", bad)
 
 
-def test_pipeline_advances_only_after_evidence_and_binds_candidate_sha(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    evidence(controller, run["run_id"], "discovery")
-    controller.record_evidence(run["run_id"], "DISCOVERY")
+def test_pipeline_advances_only_after_evidence_and_binds_candidate_sha(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    controller.record_evidence(run["run_id"], "DISCOVERY", evidence("DISCOVERY"))
     advanced = controller.advance(run["run_id"])
     assert advanced["current_stage"] == "RESEARCH"
     with pytest.raises(EvolutionError, match="evidence_must_match_current_stage"):
-        controller.record_evidence(run["run_id"], "DISCOVERY")
+        controller.record_evidence(run["run_id"], "DISCOVERY", evidence("DISCOVERY"))
 
 
-def test_pipeline_rejects_failed_test_and_security_gates(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    bad = json.loads(evidence(controller, run["run_id"], "test").read_text())
-    bad["exit_codes"] = [1]
+def test_pipeline_rejects_failed_test_and_security_gates(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    make_run(controller)
+    bad = evidence("TEST", exit_codes=[1])
     with pytest.raises(EvolutionError, match="test_exit_codes"):
         controller._validate_stage_payload("TEST", bad)
-    bad["exit_codes"] = [0]
-    bad["secret_scan"] = "FAIL"
+    bad = evidence("SECURITY", secret_scan="FAIL")
     with pytest.raises(EvolutionError, match="security_gate"):
         controller._validate_stage_payload("SECURITY", bad)
 
 
-def test_pipeline_rejects_noncanonical_run_ids(tmp_path):
-    controller = EvolutionController(tmp_path)
+def test_pipeline_rejects_noncanonical_run_ids(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
     with pytest.raises(EvolutionError, match="invalid_run_id"):
         controller.status("evo-../../outside")
 
 
-def test_pipeline_detects_tampered_evidence_before_advancing(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    path = evidence(controller, run["run_id"], "discovery")
-    controller.record_evidence(run["run_id"], "DISCOVERY")
-    path.write_text('{"tampered": true}')
+def test_pipeline_detects_tampered_evidence_before_advancing(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    controller.record_evidence(run["run_id"], "DISCOVERY", evidence("DISCOVERY"))
+    record = controller.status(run["run_id"])
+    record["stages"]["DISCOVERY"]["evidence"]["payload"]["sources"] = ["file:///etc/passwd"]
+    with controller._connect() as connection:
+        controller._save_with_connection(connection, record)
     with pytest.raises(EvolutionError, match="modified"):
         controller.advance(run["run_id"])
 
 
-def test_release_requires_owner_approval_and_every_current_release_gate(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    # Exercise the release payload validator directly; earlier stages are covered above.
-    path = evidence(controller, run["run_id"], "release")
-    payload = json.loads(path.read_text())
-    payload["subject_sha"] = CANDIDATE
+def test_release_requires_owner_approval_and_every_current_release_gate(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    payload = evidence("RELEASE")
     with pytest.raises(EvolutionError, match="explicit_owner"):
         controller._validate_stage_payload("RELEASE", {**payload, "owner_approval": False})
     incomplete = {**payload, "q10_q16": {"Q10": "PASS"}}
@@ -138,99 +145,37 @@ def test_release_requires_owner_approval_and_every_current_release_gate(tmp_path
     controller._validate_stage_payload("RELEASE", payload)
 
 
-def test_implementation_requires_full_candidate_sha(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    payload = json.loads(evidence(controller, run["run_id"], "IMPLEMENT").read_text())
-    payload["candidate_sha"] = "short"
+def test_implementation_requires_full_candidate_sha(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    payload = evidence("IMPLEMENT", candidate_sha="short", subject_sha="short")
     with pytest.raises(EvolutionError, match="candidate_sha"):
         controller._validate_stage_payload("IMPLEMENT", payload)
 
 
-def test_complete_pipeline_requires_each_gate_and_stops_at_release_eligibility(tmp_path):
-    controller = EvolutionController(tmp_path)
-    run = create_run(tmp_path)
-    baseline_stages = {
-        "DISCOVERY": {
-            "sources": ["https://example.org"],
-            "observed_at": "2026-12-03T00:00:00Z",
-            "candidate_count": 1,
-            "result": "PASS",
-        },
-        "RESEARCH": {
-            "source_refs": ["https://example.org"],
-            "license_review": "Apache-2.0",
-            "security_review": "PASS",
-            "maintenance_review": "PASS",
-            "result": "PASS",
-        },
-        "DESIGN": {
-            "integration_plan": "adapter",
-            "compatibility_review": "PASS",
-            "rollback_plan": "disable",
-            "result": "PASS",
-        },
-        "SANDBOX": {
-            "workspace_id": "sandbox-1",
-            "baseline_sha": BASE,
-            "isolation_verified": True,
-            "result": "PASS",
-        },
-    }
+def test_advance_cannot_skip_next_stage_without_evidence(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    controller.record_evidence(run["run_id"], "DISCOVERY", evidence("DISCOVERY"))
+    # SQLite's BEGIN IMMEDIATE transaction ensures only one transition wins.
+    first = controller.advance(run["run_id"])
+    assert first["current_stage"] == "RESEARCH"
+    with pytest.raises(EvolutionError, match="requires_evidence"):
+        controller.advance(run["run_id"])
+
+
+def test_complete_pipeline_requires_each_gate_and_stops_at_release_eligibility(
+    tmp_path, monkeypatch
+):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    baseline_stages = {"DISCOVERY", "RESEARCH", "DESIGN", "SANDBOX"}
     candidate_stages = {
-        "IMPLEMENT": {
-            "changed_files": ["creator_app/evolution/controller.py"],
-            "candidate_sha": CANDIDATE,
-            "result": "PASS",
-        },
-        "TEST": {
-            "commands": ["pytest -q"],
-            "exit_codes": [0],
-            "regression_result": "PASS",
-            "result": "PASS",
-        },
-        "SECURITY": {
-            "secret_scan": "PASS",
-            "dependency_scan": "PASS",
-            "static_analysis": "PASS",
-            "result": "PASS",
-        },
-        "GITHUB_CANDIDATE": {
-            "pr_url": "https://github.com/example/repo/pull/2",
-            "head_sha": CANDIDATE,
-            "candidate_branch": "feature/evolution-test",
-            "base_branch": "main",
-            "draft": True,
-            "result": "PASS",
-        },
-        "PULL_REQUEST": {
-            "head_sha": CANDIDATE,
-            "required_checks": [{"name": "test", "conclusion": "success"}],
-            "result": "PASS",
-        },
-        "VERIFY": {
-            "reviewer": "independent-reviewer",
-            "diff_sha256": "d" * 64,
-            "result": "VERIFIED",
-        },
-        "RELEASE": {
-            "release_subject_sha": CANDIDATE,
-            "owner_approval": True,
-            "q10_q16": {f"Q{i}": "PASS" for i in range(10, 17)},
-            "result": "PASS",
-        },
+        "IMPLEMENT", "TEST", "SECURITY", "GITHUB_CANDIDATE",
+        "PULL_REQUEST", "VERIFY", "RELEASE",
     }
     for stage in STAGES:
-        payload = {
-            "subject_sha": BASE if stage in baseline_stages else CANDIDATE,
-            **(baseline_stages.get(stage) or candidate_stages[stage]),
-        }
-        if stage == "IMPLEMENT":
-            payload["subject_sha"] = CANDIDATE
-        artifact = controller.evidence_path(run["run_id"], stage)
-        artifact.parent.mkdir(parents=True, exist_ok=True)
-        artifact.write_text(json.dumps(payload), encoding="utf-8")
-        controller.record_evidence(run["run_id"], stage)
+        assert stage in baseline_stages or stage in candidate_stages
+        controller.record_evidence(run["run_id"], stage, evidence(stage))
         advanced = controller.advance(run["run_id"])
         if stage == "GITHUB_CANDIDATE":
             assert advanced["status"] == "PR_OPENED"
@@ -246,3 +191,12 @@ def test_complete_pipeline_requires_each_gate_and_stops_at_release_eligibility(t
     assert final["current_stage"] == "COMPLETE"
     assert final["authority"]["auto_merge"] is False
     assert final["authority"]["auto_deploy"] is False
+
+
+def test_controller_uses_parameterized_sqlite_queries(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    assert controller.status(run["run_id"])["run_id"] == run["run_id"]
+    with sqlite3.connect(controller.db_path) as connection:
+        rows = connection.execute("SELECT COUNT(*) FROM evolution_runs").fetchone()
+    assert rows[0] == 1

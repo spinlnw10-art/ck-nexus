@@ -10,7 +10,6 @@ import asyncio
 import json
 import os
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 from creator_app.global_knowledge.connectors.searxng import (
@@ -25,8 +24,6 @@ from creator_app.global_knowledge.tool_discovery import (
     plan_tool_search,
     rank_tool_candidates,
 )
-
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def _kind_for(title: str, snippet: str, query: str) -> ToolKind:
@@ -135,20 +132,7 @@ async def _run(args: argparse.Namespace) -> int:
     result = await collect_candidates(
         args.query, adapter, max_queries=args.max_queries, per_query=args.per_query
     )
-    output = (
-        ROOT / "evidence" / "evolution" / "discovery" /
-        f"tool-candidates-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}.json"
-    )
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    print(json.dumps({
-        "status": "DISCOVERY_RECORDED",
-        "candidate_count": result["candidate_count"],
-        "provider_failure_count": len(result["provider_failures"]),
-        "output": str(output.relative_to(ROOT)),
-        "truth_state": result["truth_state"],
-        "execution_authorized": False,
-    }, indent=2))
+    print(json.dumps(result, indent=2, sort_keys=True))
     return 0 if result["candidate_count"] else 1
 
 

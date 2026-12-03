@@ -35,9 +35,11 @@ jobs:
         if: ${{ vars.CKNEXUS_SEARXNG_URL != '' }}
         env:
           CKNEXUS_SEARXNG_URL: ${{ vars.CKNEXUS_SEARXNG_URL }}
-        run: >-
-          .venv/bin/python scripts/ai_tool_discovery.py
-          --query "MCP servers APIs SDK open source developer automation"
+        run: |
+          mkdir -p evidence/evolution/discovery
+          .venv/bin/python scripts/ai_tool_discovery.py \
+            --query "MCP servers APIs SDK open source developer automation" \
+            > evidence/evolution/discovery/tool-candidates.json
       - name: Discover AI provider capabilities
         run: .venv/bin/python scripts/ai_provider_capability.py
       - name: Run deterministic factory and discovery tests
