@@ -381,6 +381,17 @@ def test_legacy_completed_verify_without_nonce_cannot_advance(tmp_path, monkeypa
                 "payload": payload,
             },
         }
+    release_payload = evidence("RELEASE")
+    record["stages"]["RELEASE"] = {
+        "state": "EVIDENCE_RECORDED",
+        "recorded_at": "2026-12-03T00:00:00+00:00",
+        "evidence": {
+            "sha256": controller_module._digest(release_payload),
+            "subject_sha": release_payload["subject_sha"],
+            "result": release_payload["result"],
+            "payload": release_payload,
+        },
+    }
     record["current_stage"] = "RELEASE"
     with controller._connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -412,6 +423,17 @@ def test_advance_rechecks_integrity_of_every_completed_stage(tmp_path, monkeypat
                 "payload": payload,
             },
         }
+    release_payload = evidence("RELEASE")
+    record["stages"]["RELEASE"] = {
+        "state": "EVIDENCE_RECORDED",
+        "recorded_at": "2026-12-03T00:00:00+00:00",
+        "evidence": {
+            "sha256": controller_module._digest(release_payload),
+            "subject_sha": release_payload["subject_sha"],
+            "result": release_payload["result"],
+            "payload": release_payload,
+        },
+    }
     record["current_stage"] = "RELEASE"
     with controller._connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
