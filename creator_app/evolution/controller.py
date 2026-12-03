@@ -282,8 +282,10 @@ class EvolutionController:
                             "verifier_issued_at": verified_attestation.issued_at,
                             "reviewer_name": verified_attestation.reviewer_name,
                             "reviewer_github_id": verified_attestation.reviewer_github_id,
+                            "reviewer_organization": verified_attestation.reviewer_organization,
                             "review_record_id": verified_attestation.review_record_id,
                             "review_notes_sha256": verified_attestation.review_notes_sha256,
+                            "review_form_sha256": verified_attestation.review_form_sha256,
                             "review_outcome": "APPROVED",
                         }
                         if verified_attestation is not None
