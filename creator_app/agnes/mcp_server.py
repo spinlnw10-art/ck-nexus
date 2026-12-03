@@ -17,6 +17,7 @@ Defaults:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -164,6 +165,45 @@ def _auto_comm_redact(text: Any) -> str:
     if not isinstance(text, str):
         return ""
     return _AUTO_COMM_SECRET_PATTERN.sub("[REDACTED]", text)
+
+
+def _auto_comm_room_store() -> Any:
+    """Return the durable room store, or ``None`` when it is unavailable.
+
+    Persistence is best-effort by contract: a broken store must never abort a
+    room broadcast or a read-only room query.
+    """
+    try:
+        from creator_app.ai_team.room_store import get_room_store
+
+        return get_room_store()
+    except Exception:
+        return None
+
+
+def _auto_comm_persist(store: Any) -> Any:
+    """Build a persistence sink that redacts content before it is stored."""
+    from dataclasses import replace
+
+    def _persist(message: Any) -> None:
+        store.append(replace(message, content=_auto_comm_redact(message.content)))
+
+    return _persist
+
+
+def _auto_comm_room_messages(room_id: str, store: Any, *buses: Any) -> tuple[Any, ...]:
+    """Store-first room history with an in-memory bus fallback."""
+    if store is not None:
+        with contextlib.suppress(Exception):
+            stored = store.history(room_id)
+            if stored:
+                return stored
+    collected: list[Any] = []
+    for bus in buses:
+        if bus is None:
+            continue
+        collected.extend(bus.history(conversation_id=room_id))
+    return tuple(collected)
 
 
 def _auto_comm_external_bus() -> Any:
@@ -1284,16 +1324,16 @@ def cknexus_auto_comm_room(
     if len(idempotency_key) > _TASK_ID_MAX_CHARS:
         return _task_result_error("INVALID_INPUT", "idempotency_key exceeds the maximum length")
 
-    from creator_app.ai_team.room_store import get_room_store
-
     internal_bus = get_system().team.message_bus
     external_bus = _auto_comm_external_bus()
 
     # Attach durable persistence (best-effort, never override an existing sink).
-    store = get_room_store()
-    for _bus in (internal_bus, external_bus):
-        if _bus is not None and getattr(_bus, "_on_record", None) is None:
-            _bus._on_record = store.append
+    store = _auto_comm_room_store()
+    if store is not None:
+        sink = _auto_comm_persist(store)
+        for _bus in (internal_bus, external_bus):
+            if _bus is not None and getattr(_bus, "_on_record", None) is None:
+                _bus._on_record = sink
 
     internal_registered = set(internal_bus.status().get("registered_agents", []))
     external_registered: set[str] = set()
@@ -1399,23 +1439,13 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
     except (ValueError, OverflowError) as exc:
         return _task_result_error("INVALID_INPUT", str(exc))
 
-    from creator_app.ai_team.room_store import get_room_store
-
-    store = get_room_store()
     internal_bus = get_system().team.message_bus
     external_bus = _auto_comm_external_bus()
 
     messages: list[dict[str, Any]] = []
-    stored = store.history(room_id)
-    if stored:
-        source_messages = stored
-    else:
-        collected: list[Any] = []
-        for bus in (internal_bus, external_bus):
-            if bus is None:
-                continue
-            collected.extend(bus.history(conversation_id=room_id))
-        source_messages = tuple(collected)
+    source_messages = _auto_comm_room_messages(
+        room_id, _auto_comm_room_store(), internal_bus, external_bus
+    )
     for message in source_messages:
         messages.append(
             {
@@ -1477,15 +1507,17 @@ def _auto_comm_detect_conflicts(texts: list[str]) -> tuple[bool, list[str]]:
 @mcp.tool()
 def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
     """Analyze a room for conflicts/consensus (heuristic, read-only)."""
-    from creator_app.ai_team.room_store import get_room_store
-
     try:
         room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
     except (ValueError, OverflowError) as exc:
         return _task_result_error("INVALID_INPUT", str(exc))
 
-    store = get_room_store()
-    history = store.history(room_id)
+    history = _auto_comm_room_messages(
+        room_id,
+        _auto_comm_room_store(),
+        get_system().team.message_bus,
+        _auto_comm_external_bus(),
+    )
     response_contents = [m.content for m in history if m.kind in {"response", "error"}]
     conflict_detected, signals = _auto_comm_detect_conflicts(response_contents)
     consensus = (not conflict_detected) and len(response_contents) > 0

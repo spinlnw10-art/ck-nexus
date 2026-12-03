@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import creator_app.agnes.mcp_server as mcp_server
+from creator_app.ai_team.auto_response import AgentMessage
 
 
 def test_auto_comm_room_rejects_empty_content():
@@ -107,6 +108,54 @@ def test_auto_comm_room_redacts_secret_like_response_content():
     )
     assert "[REDACTED]" in redacted
     assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted
+
+
+def test_auto_comm_persist_redacts_before_writing():
+    saved: list[AgentMessage] = []
+
+    class _Store:
+        def append(self, message: AgentMessage) -> None:
+            saved.append(message)
+
+    sink = mcp_server._auto_comm_persist(_Store())
+    sink(
+        AgentMessage(
+            message_id="msg-1",
+            conversation_id="room-persist-redaction",
+            correlation_id="corr-1",
+            sender="engineer",
+            recipient="gpt_commander",
+            kind="response",
+            content="leak sk-abcdefghijklmnopqrstuvwxyz123456 now",
+            hop_count=1,
+        )
+    )
+    assert len(saved) == 1
+    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in saved[0].content
+    assert "[REDACTED]" in saved[0].content
+
+
+def test_auto_comm_room_survives_unavailable_room_store(monkeypatch):
+    import creator_app.ai_team.room_store as room_store
+
+    def _broken_store():
+        raise OSError("store unavailable")
+
+    monkeypatch.setattr(room_store, "get_room_store", _broken_store)
+
+    room = mcp_server.cknexus_auto_comm_room(
+        content="store outage probe", participants=["engineer"]
+    )
+    assert room["ok"] is True
+    assert room["response_count"] == 1
+
+    status = mcp_server.cknexus_auto_comm_room_status(room["room_id"])
+    assert status["ok"] is True
+    assert status["message_count"] >= 2
+
+    analysis = mcp_server.cknexus_auto_comm_room_analyze(room["room_id"])
+    assert analysis["ok"] is True
+    assert analysis["response_count"] == 1
 
 
 def test_auto_comm_room_analyze_detects_conflict_and_consensus():
