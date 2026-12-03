@@ -39,8 +39,10 @@ class VerifiedAttestation:
     verifier_id: str
     reviewer_name: str
     reviewer_github_id: str
+    reviewer_organization: str
     review_record_id: str
     review_notes_sha256: str
+    review_form_sha256: str
     nonce: str
     issued_at: int
     expires_at: int
@@ -100,8 +102,10 @@ class IndependentVerifierRegistry:
             raise VerifierAttestationError("verifier_claims_invalid")
         reviewer_name = claims.get("reviewer_name")
         reviewer_github_id = claims.get("reviewer_github_id")
+        reviewer_organization = claims.get("reviewer_organization")
         review_record_id = claims.get("review_record_id")
         review_notes_sha256 = claims.get("review_notes_sha256")
+        review_form_sha256 = claims.get("review_form_sha256")
         if (
             claims.get("iss") != ATTESTATION_ISSUER
             or claims.get("sub") != key_id
@@ -117,10 +121,14 @@ class IndependentVerifierRegistry:
             or not isinstance(reviewer_github_id, str)
             or not GITHUB_LOGIN_RE.fullmatch(reviewer_github_id)
             or reviewer_github_id.casefold() != key_id.casefold()
+            or not isinstance(reviewer_organization, str)
+            or len(reviewer_organization) > 160
             or not isinstance(review_record_id, str)
             or not REVIEW_RECORD_RE.fullmatch(review_record_id)
             or not isinstance(review_notes_sha256, str)
             or not re.fullmatch(r"[0-9a-f]{64}", review_notes_sha256)
+            or not isinstance(review_form_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", review_form_sha256)
         ):
             raise VerifierAttestationError("verifier_claims_binding_mismatch")
         created_by = {
@@ -160,8 +168,10 @@ class IndependentVerifierRegistry:
             verifier_id=key_id,
             reviewer_name=reviewer_name.strip(),
             reviewer_github_id=reviewer_github_id,
+            reviewer_organization=reviewer_organization,
             review_record_id=review_record_id,
             review_notes_sha256=review_notes_sha256,
+            review_form_sha256=review_form_sha256,
             nonce=nonce,
             issued_at=issued_at,
             expires_at=expires_at,
