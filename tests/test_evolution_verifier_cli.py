@@ -118,7 +118,8 @@ def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_pat
     assert evidence["attestation"]["claims"]["reviewer_github_id"] == "reviewer-test"
     assert evidence["attestation"]["claims"]["review_outcome"] == "APPROVED"
     assert evidence["attestation"]["claims"]["review_record_id"] == "CKNEXUS-REVIEW-TEST-001"
-    assert evidence["attestation"]["claims"]["review_notes_sha256"] == hashlib.sha256(notes_path.read_bytes()).hexdigest()
+    expected_notes_digest = hashlib.sha256(notes_path.read_bytes()).hexdigest()
+    assert evidence["attestation"]["claims"]["review_notes_sha256"] == expected_notes_digest
     raw_public = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
     verified = IndependentVerifierRegistry(
         {"reviewer-test": Ed25519PublicKey.from_public_bytes(raw_public)}
