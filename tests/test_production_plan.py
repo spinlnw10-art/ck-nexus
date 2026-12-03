@@ -142,3 +142,22 @@ def test_counts_match_steps(tmp_path):
 
     assert sum(tally.values()) == len(steps)
     assert set(tally) == set(production_plan.STATES)
+
+
+KNOWN_SHA = "ad2fac7aa0752117dde065c7ad9b0b8d41136aa2"
+KNOWN_SUBJECT = "772662ac4ed60e785f30370c0c66bfdf8f798ea5f67fe13063404b20f2f74200"
+
+
+def test_subject_for_reproduces_the_runbook_subject():
+    subject = production_plan.subject_for(KNOWN_SHA)
+    if subject is None:
+        import pytest
+
+        pytest.skip("git or the frozen commit is unavailable in this checkout")
+    assert subject == KNOWN_SUBJECT
+
+
+def test_subject_for_rejects_invalid_sha():
+    assert production_plan.subject_for(None) is None
+    assert production_plan.subject_for("not-a-sha") is None
+    assert production_plan.subject_for("f" * 40) is None

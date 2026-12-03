@@ -16,6 +16,7 @@ current HEAD and ``production_promotion_allowed`` true.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -39,6 +40,25 @@ FAIL_CONCLUSIONS = {
 }
 GITHUB_TIMEOUT = 20
 GIT_TIMEOUT = 10
+SUBJECT_TIMEOUT = 20
+
+# The release subject path set from docs/PRODUCTION_CLOSURE_Q10_Q12_RUNBOOK.md.
+SUBJECT_PATHS = (
+    "app",
+    "creator_app",
+    "services",
+    "gateway",
+    "orchestration",
+    "idea_engine",
+    "migrations",
+    "deploy",
+    "observability",
+    "Dockerfile",
+    "docker-compose.prod.yml",
+    "main.py",
+    "pyproject.toml",
+    "uv.lock",
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -147,6 +167,38 @@ def _git_head() -> str | None:
         return None
     head = proc.stdout.strip()
     return head if proc.returncode == 0 and len(head) == 40 else None
+
+
+def head_sha() -> str | None:
+    """Return the current HEAD SHA, or None when git cannot report it."""
+    return _git_head()
+
+
+def subject_for(sha: str | None) -> str | None:
+    """Compute the release subject of one commit exactly as the runbook does.
+
+    The subject is ``sha256`` of ``git ls-tree -r <sha> -- <path set>``. It is
+    None when git or the commit is unavailable, so callers stay fail-closed.
+    """
+    if not sha or len(sha) != 40:
+        return None
+    git = shutil.which("git")
+    if not git:
+        return None
+    try:
+        proc = subprocess.run(
+            [git, "ls-tree", "-r", sha, "--", *SUBJECT_PATHS],
+            capture_output=True,
+            timeout=SUBJECT_TIMEOUT,
+            check=False,
+            cwd=REPO_ROOT,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    digest = hashlib.sha256(proc.stdout).hexdigest()
+    return digest if len(digest) == 64 else None
 
 
 def _gh_pr(branch: str) -> dict[str, object] | None:
@@ -287,6 +339,8 @@ def collect(
     current = head_sha if head_sha is not None else _git_head()
     if subject is None:
         subject = os.getenv("CKNEXUS_RELEASE_SUBJECT") or None
+    if subject is None and current is not None:
+        subject = subject_for(current)
     lookup = pr_lookup if pr_lookup is not None else _gh_pr
     try:
         pr = lookup(branch)
@@ -352,6 +406,12 @@ def render(width: int = DEFAULT_WIDTH, steps: list[ProductionStep] | None = None
         header = f"{header} — next: {current.step_id}"
 
     lines = [border, _row(header, inner), border]
+    subject = os.getenv("CKNEXUS_RELEASE_SUBJECT")
+    if subject:
+        lines.append(_row(f"subject: {subject[:16]}… (declared)", inner))
+    else:
+        lines.append(_row("subject: computed from HEAD (runbook path set)", inner))
+    lines.append(border)
     for index, step in enumerate(ordered, start=1):
         lines.append(
             _row(f"{index:>2} {step.state:<7} {step.step_id:<8} {step.title}", inner)

@@ -1757,10 +1757,13 @@ def cknexus_production_plan(width: int = 76) -> dict[str, Any]:
     except Exception as exc:  # pragma: no cover - defensive
         return _task_result_error("PLAN_UNAVAILABLE", type(exc).__name__)
     current = production_plan.next_step(steps)
+    head = production_plan.head_sha()
     return {
         "ok": True,
         "window": rendered,
         "steps": [step.as_dict() for step in steps],
+        "head_sha": head,
+        "release_subject": production_plan.subject_for(head),
         "counts": production_plan.counts(steps),
         "next_step": current.as_dict() if current else None,
         "note": production_plan.NOTE,
