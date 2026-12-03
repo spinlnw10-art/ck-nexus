@@ -193,3 +193,18 @@ Every response includes:
 - `docs/EXTERNAL_AGENT_MCP_INTEGRATION_DESIGN.md`
 - `docs/integrations/AI_AUTO_RESPONSE.md`
 - `AGENTS.md` (Universal AI Work Contract)
+## 6. Live development window (implemented)
+
+Status: implemented in `creator_app/ai_team/live_room.py` + MCP tools; coordination-only, NO-GO remains.
+
+- Shared feed: JSON Lines file (`CKNEXUS_LIVE_FEED`, default `/tmp/cknexus_live_feed.jsonl`),
+  confined to `CKNEXUS_ROOM_DB_ROOT` (default `/tmp`), so both development agents
+  (`buffy` in this chat, `gpt` in VS Code) read the same live state.
+- Every event is bounded (task 160, detail 240 chars, max 8 files) and secret-like text is
+  redacted before it is written or returned.
+- Automatic replies: posting an event assigns a lane deterministically
+  (`review`→gpt, `implement`/`verify`/`ship`→buffy, otherwise `coordinate`; override with
+  `CKNEXUS_LIVE_LANE_OWNERS` as a JSON object) and the owner answers with an
+  `ack` through `AgentMessageBus` (room `live-dev`), persisted to the durable room store.
+- MCP tools: `cknexus_live_post`, `cknexus_live_read`, `cknexus_live_window`.
+- Small terminal window: `python scripts/ck-live-window.py [--once] [--interval 2] [--width 72]`.

@@ -32,6 +32,7 @@ from uuid import uuid4
 from mcp.server.fastmcp import FastMCP
 
 from creator_app.ai_team.auto_reply_plugin import AutoReplyError, AutoReplyPlugin
+from creator_app.ai_team.live_room import get_live_window
 from creator_app.ai_team.universal_system import UniversalSystem
 from creator_app.brain import BrainRuntime
 from creator_app.capability_fabric.catalog import (
@@ -1552,6 +1553,90 @@ def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
         f"consensus={analysis['consensus']}."
     )
     return {**analysis, "summary": summary}
+
+
+@mcp.tool()
+def cknexus_live_post(
+    agent: str = "",
+    task: str = "",
+    kind: str = "status",
+    status: str = "working",
+    detail: str = "",
+    files: list[str] | None = None,
+) -> dict[str, Any]:
+    """Publish one live development event; the assigned peer auto-replies.
+
+    This is a coordination-only channel: no execution, no file mutation and no
+    external mutation. Values are redacted and bounded before they are stored.
+    """
+    try:
+        result = get_live_window().post(
+            agent=agent,
+            task=task,
+            kind=kind,
+            status=status,
+            detail=detail,
+            files=files,
+        )
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("LIVE_UNAVAILABLE", type(exc).__name__)
+    return {
+        **result,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_live_read(since_seq: int = 0, limit: int = 50) -> dict[str, Any]:
+    """Read live development events after ``since_seq`` (read-only)."""
+    try:
+        feed = get_live_window().feed
+        events = feed.events(since_seq=max(0, int(since_seq)), limit=limit)
+        last_seq = feed.last_seq()
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("LIVE_UNAVAILABLE", type(exc).__name__)
+    return {
+        "ok": True,
+        "since_seq": since_seq,
+        "event_count": len(events),
+        "events": [event.as_dict() for event in events],
+        "last_seq": last_seq,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_live_window(width: int = 72, events: int = 8) -> dict[str, Any]:
+    """Render the small live window: both agents, recent events, live feed."""
+    try:
+        window = get_live_window()
+        text = window.render(width=width, events=events)
+        presence = {
+            agent: event.as_dict() for agent, event in window.feed.presence().items()
+        }
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("LIVE_UNAVAILABLE", type(exc).__name__)
+    return {
+        "ok": True,
+        "window": text,
+        "presence": presence,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
 
 
 def run_server() -> None:
