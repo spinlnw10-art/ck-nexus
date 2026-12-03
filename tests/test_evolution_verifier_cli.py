@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from creator_app.evolution.verifier import IndependentVerifierRegistry
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SIGNER = ROOT / "scripts" / "evolution_verifier.py"
+
+
+def _keygen(tmp_path: Path) -> tuple[str, Path, Path]:
+    private_path = tmp_path / "reviewer.key"
+    public_path = tmp_path / "reviewer.pub"
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SIGNER),
+            "keygen",
+            "--key-id",
+            "reviewer-test",
+            "--private-key-out",
+            str(private_path),
+            "--public-key-out",
+            str(public_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(result.stdout)
+    assert payload["key_id"] == "reviewer-test"
+    assert "private_key" not in result.stdout
+    assert private_path.stat().st_mode & 0o777 == 0o600
+    assert public_path.stat().st_mode & 0o777 == 0o644
+    return payload["public_key"], private_path, public_path
+
+
+def test_keygen_creates_protected_private_key_and_refuses_overwrite(tmp_path):
+    _, private_path, public_path = _keygen(tmp_path)
+    assert len(base64.urlsafe_b64decode(public_path.read_text().strip() + "==")) == 32
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SIGNER),
+            "keygen",
+            "--key-id",
+            "reviewer-test",
+            "--private-key-out",
+            str(private_path),
+            "--public-key-out",
+            str(public_path),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "FileExistsError" not in result.stderr
+
+
+def test_signer_hashes_exact_reviewed_diff_and_emits_verifiable_evidence(tmp_path):
+    public_key, private_path, _ = _keygen(tmp_path)
+    diff_path = tmp_path / "reviewed.diff"
+    diff_bytes = b"diff --git a/example.py b/example.py\n+safe change\n"
+    diff_path.write_bytes(diff_bytes)
+    base = [
+        sys.executable,
+        str(SIGNER),
+        "sign",
+        "--key-id",
+        "reviewer-test",
+        "--private-key-file",
+        str(private_path),
+        "--run-id",
+        "evo-" + "1" * 32,
+        "--candidate-sha",
+        "b" * 40,
+        "--diff-file",
+        str(diff_path),
+    ]
+    denied = subprocess.run(base, cwd=ROOT, capture_output=True, text=True)
+    assert denied.returncode != 0
+    assert "--confirm-reviewed" in denied.stderr
+    signed = subprocess.run(
+        [*base, "--confirm-reviewed"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    evidence = json.loads(signed.stdout)
+    assert evidence["subject_sha"] == "b" * 40
+    assert evidence["result"] == "VERIFIED"
+    assert evidence["diff_sha256"] == hashlib.sha256(diff_bytes).hexdigest()
+    assert evidence["attestation"]["claims"]["diff_sha256"] == evidence["diff_sha256"]
+    raw_public = base64.urlsafe_b64decode(public_key + "=" * (-len(public_key) % 4))
+    registry = IndependentVerifierRegistry.from_mapping if hasattr(
+        IndependentVerifierRegistry, "from_mapping"
+    ) else None
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    verified = IndependentVerifierRegistry(
+        {"reviewer-test": Ed25519PublicKey.from_public_bytes(raw_public)}
+    ).verify(
+        evidence["attestation"],
+        run_id="evo-" + "1" * 32,
+        candidate_sha="b" * 40,
+        diff_sha256=evidence["diff_sha256"],
+        creator_identity={"agent_id": "owner", "service_id": "owner-service"},
+    )
+    assert verified.verifier_id == "reviewer-test"
+
+
+def test_signer_rejects_private_key_with_group_or_world_permissions(tmp_path):
+    _, private_path, _ = _keygen(tmp_path)
+    private_path.chmod(0o644)
+    diff_path = tmp_path / "reviewed.diff"
+    diff_path.write_text("reviewed", encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SIGNER),
+            "sign",
+            "--key-id",
+            "reviewer-test",
+            "--private-key-file",
+            str(private_path),
+            "--run-id",
+            "evo-" + "1" * 32,
+            "--candidate-sha",
+            "b" * 40,
+            "--diff-file",
+            str(diff_path),
+            "--confirm-reviewed",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "permissions must be 0600" in result.stderr
