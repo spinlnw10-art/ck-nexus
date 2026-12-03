@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import json
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from creator_app.ai_team import live_room
@@ -32,6 +39,38 @@ def test_live_feed_is_shared_between_instances(isolated):
     events = second.events()
     assert [event.task for event in events] == ["fix ruff E501"]
     assert events[0].agent == "buffy"
+
+
+def test_live_feed_file_is_owner_only(isolated):
+    if os.name == "nt":
+        pytest.skip("POSIX permissions only")
+    feed = LiveFeed()
+    feed.post(agent="buffy", task="fix ruff E501")
+
+    mode = stat.S_IMODE(os.stat(isolated / "live.jsonl").st_mode)
+    assert mode == 0o600
+
+
+def test_live_feed_is_visible_from_another_process(isolated):
+    LiveFeed().post(agent="buffy", task="fix ruff E501")
+
+    script = (
+        "import json, sys\n"
+        "from creator_app.ai_team.live_room import LiveFeed\n"
+        "events = LiveFeed().events()\n"
+        "print(json.dumps([[e.agent, e.task, e.seq] for e in events]))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parent.parent,
+        env={**os.environ},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [["buffy", "fix ruff E501", 1]]
 
 
 def test_live_feed_redacts_secrets_before_writing(isolated):

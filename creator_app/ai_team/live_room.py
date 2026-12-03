@@ -6,8 +6,9 @@ replies. It is coordination-only: it never executes commands, mutates files or
 calls external services.
 
 The feed is a JSON Lines file so both processes see the same live state. The
-path must stay inside a configurable root, every value is redacted and bounded
-before it is written, and a broken feed file never aborts a caller.
+file is created and kept owner-only (mode 0600), the path must stay inside a
+configurable root, every value is redacted and bounded before it is written, and
+a broken feed file never aborts a caller.
 """
 
 from __future__ import annotations
@@ -372,10 +373,19 @@ class LiveFeed:
         # Persistence is best-effort: the in-memory feed stays usable.
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            with self._path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(event.as_dict(), ensure_ascii=False) + "\n")
+            with contextlib.suppress(OSError):
+                if self._path.exists():
+                    os.chmod(self._path, 0o600)
+            handle = os.open(
+                self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
+            )
+            with os.fdopen(handle, "a", encoding="utf-8") as stream:
+                stream.write(json.dumps(event.as_dict(), ensure_ascii=False) + "\n")
         except OSError:
             return
+        # The feed can carry coordination detail, so keep it owner-only.
+        with contextlib.suppress(OSError):
+            os.chmod(self._path, 0o600)
 
     def _load(self) -> list[LiveEvent]:
         try:
