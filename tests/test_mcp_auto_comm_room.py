@@ -119,3 +119,53 @@ def test_auto_comm_room_analyze_detects_conflict_and_consensus():
     assert "risk" in analysis["conflict_signals"]
     assert analysis["consensus"] is False
     assert analysis["production_status"] == "NO-GO"
+
+
+def test_auto_comm_room_summary_returns_summary_and_no_go():
+    room = mcp_server.cknexus_auto_comm_room(
+        content="briefly state your role", participants=["engineer", "guardian"]
+    )
+    summary = mcp_server.cknexus_auto_comm_room_summary(room["room_id"])
+    assert summary["ok"] is True
+    assert summary["room_id"] == room["room_id"]
+    assert isinstance(summary["summary"], str)
+    assert room["room_id"] in summary["summary"]
+    assert summary["message_count"] >= 2
+    assert summary["response_count"] == 2
+    assert set(summary["participants"]) >= {"engineer", "guardian"}
+    assert summary["conflict_detected"] is False
+    assert summary["consensus"] is True
+    assert summary["production_status"] == "NO-GO"
+    assert summary["external_mutation_authorized"] is False
+    assert summary["release_evidence"] is False
+    assert summary["secret_values_exposed"] is False
+
+
+def test_auto_comm_room_summary_rejects_empty_room_id():
+    result = mcp_server.cknexus_auto_comm_room_summary("   ")
+    assert result["ok"] is False
+    assert result["error_code"] == "INVALID_INPUT"
+
+
+def test_auto_comm_room_summary_empty_room():
+    result = mcp_server.cknexus_auto_comm_room_summary("room-does-not-exist-summary")
+    assert result["ok"] is True
+    assert result["message_count"] == 0
+    assert result["response_count"] == 0
+    assert result["participants"] == []
+    assert result["conflict_detected"] is False
+    assert result["conflict_signals"] == []
+    assert result["consensus"] is False
+    assert result["production_status"] == "NO-GO"
+
+
+def test_auto_comm_room_summary_detects_conflict_signals():
+    room = mcp_server.cknexus_auto_comm_room(
+        content="this is risky and unsafe", participants=["engineer", "guardian"]
+    )
+    summary = mcp_server.cknexus_auto_comm_room_summary(room["room_id"])
+    assert summary["ok"] is True
+    assert summary["conflict_detected"] is True
+    assert "risk" in summary["conflict_signals"]
+    assert summary["consensus"] is False
+    assert summary["production_status"] == "NO-GO"
