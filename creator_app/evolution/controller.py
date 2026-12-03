@@ -18,12 +18,11 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from creator_app.council_authority.identity import IdentityError, IdentityVerifier
-from uuid import uuid4
-
 from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
 
 DB_PATH = Path(__file__).resolve().parents[2] / "evidence" / "evolution" / "evolution.sqlite3"
