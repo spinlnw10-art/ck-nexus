@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import contextlib
 import hashlib
 import json
 import os
@@ -75,13 +74,18 @@ def sign(args: argparse.Namespace) -> int:
         raise SystemExit("invalid run id")
     if not re.fullmatch(r"[0-9a-f]{40}", args.candidate_sha):
         raise SystemExit("invalid candidate SHA")
+    if not args.confirm_reviewed:
+        raise SystemExit("explicit --confirm-reviewed acknowledgement is required")
     diff_path = Path(args.diff_file)
-    if not diff_path.is_file():
-        raise SystemExit("reviewed diff file does not exist")
+    if not diff_path.is_file() or diff_path.stat().st_size > 25 * 1024 * 1024:
+        raise SystemExit("reviewed diff file is missing or exceeds 25 MiB")
     diff_sha256 = hashlib.sha256(diff_path.read_bytes()).hexdigest()
     if not 60 <= args.ttl_seconds <= 900:
         raise SystemExit("TTL must be between 60 and 900 seconds")
-    encoded = Path(args.private_key_file).read_text(encoding="ascii").strip()
+    private_path = Path(args.private_key_file)
+    if private_path.stat().st_mode & 0o077:
+        raise SystemExit("private key file permissions must be 0600")
+    encoded = private_path.read_text(encoding="ascii").strip()
     raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
     if len(raw) != 32 or _b64(raw) != encoded:
         raise SystemExit("invalid Ed25519 private key file")
