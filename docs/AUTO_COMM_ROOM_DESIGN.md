@@ -178,7 +178,7 @@ Every response includes:
 ## 11. Out of scope / Blockers
 
 - **Scheduled/auto-triggered rooms**: out of scope (on-demand tool call only) to avoid runaway loops.
-- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort, env `CKNEXUS_ROOM_DB`, confined to the root set by `CKNEXUS_ROOM_DB_ROOT`, default `/tmp`); status reads store first then bus.
+- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort, env `CKNEXUS_ROOM_DB`, confined to the root set by `CKNEXUS_ROOM_DB_ROOT`, defaulting to the platform temporary directory (normally /tmp); status reads store first then bus.
 - **Cross-process/remote rooms**: out of scope; single MCP process only.
 - **Production promotion**: forbidden; NO-GO remains.
 - **Merge main / deploy**: forbidden without explicit approval.

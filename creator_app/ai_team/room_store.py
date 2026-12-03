@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import tempfile
 import threading
 from pathlib import Path
 from typing import Protocol
@@ -18,9 +19,9 @@ from typing import Protocol
 from creator_app.ai_team.auto_response import AgentMessage
 
 DEFAULT_ROOM_DB_ENV = "CKNEXUS_ROOM_DB"
-DEFAULT_ROOM_DB_PATH = "/tmp/cknexus_rooms.sqlite3"
+DEFAULT_ROOM_DB_PATH = str(Path(tempfile.gettempdir()) / "cknexus_rooms.sqlite3")
 DEFAULT_ROOM_DB_ROOT_ENV = "CKNEXUS_ROOM_DB_ROOT"
-DEFAULT_ROOM_DB_ROOT = "/tmp"
+DEFAULT_ROOM_DB_ROOT = tempfile.gettempdir()
 
 
 class RoomStore(Protocol):

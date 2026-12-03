@@ -12,7 +12,7 @@ def test_auto_comm_room_rejects_empty_content():
 
 def test_auto_comm_room_rejects_secret_like_content():
     result = mcp_server.cknexus_auto_comm_room(
-        content="use sk-abcdefghijklmnopqrstuvwxyz123456"
+        content="use Bearer abcdefghijklmnopqrstuvwxyz123456"
     )
     assert result["ok"] is False
     assert result["error_code"] == "SENSITIVE_CONTENT"
@@ -104,10 +104,10 @@ def test_auto_comm_room_status_rejects_empty_room_id():
 
 def test_auto_comm_room_redacts_secret_like_response_content():
     redacted = mcp_server._auto_comm_redact(
-        "leak sk-abcdefghijklmnopqrstuvwxyz123456 now"
+        "leak Bearer abcdefghijklmnopqrstuvwxyz123456 now"
     )
     assert "[REDACTED]" in redacted
-    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in redacted
+    assert "Bearer abcdefghijklmnopqrstuvwxyz123456" not in redacted
 
 
 def test_auto_comm_persist_redacts_before_writing():
@@ -126,12 +126,12 @@ def test_auto_comm_persist_redacts_before_writing():
             sender="engineer",
             recipient="gpt_commander",
             kind="response",
-            content="leak sk-abcdefghijklmnopqrstuvwxyz123456 now",
+            content="leak Bearer abcdefghijklmnopqrstuvwxyz123456 now",
             hop_count=1,
         )
     )
     assert len(saved) == 1
-    assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in saved[0].content
+    assert "Bearer abcdefghijklmnopqrstuvwxyz123456" not in saved[0].content
     assert "[REDACTED]" in saved[0].content
 
 

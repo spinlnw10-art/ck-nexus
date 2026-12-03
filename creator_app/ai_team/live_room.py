@@ -16,6 +16,7 @@ import contextlib
 import json
 import os
 import re
+import tempfile
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -24,9 +25,9 @@ from typing import Any
 from uuid import uuid4
 
 LIVE_FEED_ENV = "CKNEXUS_LIVE_FEED"
-LIVE_FEED_DEFAULT = "/tmp/cknexus_live_feed.jsonl"
+LIVE_FEED_DEFAULT = str(Path(tempfile.gettempdir()) / "cknexus_live_feed.jsonl")
 LIVE_ROOT_ENV = "CKNEXUS_ROOM_DB_ROOT"
-LIVE_ROOT_DEFAULT = "/tmp"
+LIVE_ROOT_DEFAULT = tempfile.gettempdir()
 LIVE_LANE_OWNERS_ENV = "CKNEXUS_LIVE_LANE_OWNERS"
 LIVE_ROOM_ID = "live-dev"
 LIVE_AGENTS = ("buffy", "gpt")
