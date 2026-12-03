@@ -1476,8 +1476,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ):
         try:
             payload = await request.json()
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail="Invalid JSON body") from exc
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid JSON body") from None
         if not isinstance(payload, dict) or not isinstance(payload.get("key"), str):
             raise HTTPException(status_code=400, detail="A provider key is required")
         from creator_app.provider_hub import set_provider_key
