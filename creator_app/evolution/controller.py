@@ -338,6 +338,8 @@ class EvolutionController:
             if payload.get("base_branch") != "main":
                 raise EvolutionError("candidate_base_must_be_main")
         if stage == "PULL_REQUEST":
+            if not DIGEST_RE.fullmatch(str(payload.get("diff_sha256", ""))):
+                raise EvolutionError("pull_request_diff_digest_invalid")
             if payload.get("head_sha") != payload.get("subject_sha"):
                 raise EvolutionError("pull_request_head_sha_mismatch")
             checks = payload.get("required_checks")
@@ -359,9 +361,12 @@ class EvolutionController:
             if not REQUIRED_GITHUB_CHECKS.issubset(completed):
                 raise EvolutionError("required_github_checks_not_all_success")
         if stage == "VERIFY":
-            # Caller-supplied reviewer text is not proof of authenticated identity.
-            # Keep this gate closed until a trusted independent-verifier adapter exists.
-            raise EvolutionError("independent_verifier_authentication_unavailable")
+            if payload.get("result") != "VERIFIED":
+                raise EvolutionError("independent_verifier_result_not_verified")
+            if not DIGEST_RE.fullmatch(str(payload.get("diff_sha256", ""))):
+                raise EvolutionError("verifier_diff_digest_invalid")
+            if not isinstance(payload.get("attestation"), dict):
+                raise EvolutionError("verifier_attestation_required")
         if stage == "RELEASE":
             if payload.get("owner_approval") is not True:
                 raise EvolutionError("explicit_owner_release_approval_required")
@@ -373,6 +378,31 @@ class EvolutionController:
                 raise EvolutionError("current_q10_q16_release_evidence_required")
             if payload.get("release_subject_sha") != payload.get("subject_sha"):
                 raise EvolutionError("release_subject_sha_mismatch")
+
+    def _verify_verifier_attestation(
+        self, run_id: str, record: dict[str, Any], payload: dict[str, Any]
+    ):
+        pull_request = record["stages"]["PULL_REQUEST"].get("evidence")
+        if not isinstance(pull_request, dict):
+            raise EvolutionError("verified_pull_request_evidence_required")
+        pr_payload = pull_request.get("payload")
+        if not isinstance(pr_payload, dict):
+            raise EvolutionError("verified_pull_request_evidence_required")
+        if (
+            payload.get("subject_sha") != record.get("candidate_sha")
+            or payload.get("diff_sha256") != pr_payload.get("diff_sha256")
+        ):
+            raise EvolutionError("verifier_candidate_or_diff_binding_mismatch")
+        try:
+            return self.verifier_registry.verify(
+                payload.get("attestation"),
+                run_id=run_id,
+                candidate_sha=record["candidate_sha"],
+                diff_sha256=pr_payload["diff_sha256"],
+                creator_identity=record["creator_identity"],
+            )
+        except VerifierAttestationError as exc:
+            raise EvolutionError(str(exc)) from None
 
     @staticmethod
     def _validate_stage_result(stage: str, result: Any) -> None:
