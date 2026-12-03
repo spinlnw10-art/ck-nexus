@@ -242,3 +242,35 @@ def test_controller_uses_parameterized_sqlite_queries(tmp_path, monkeypatch):
     with sqlite3.connect(controller.db_path) as connection:
         rows = connection.execute("SELECT COUNT(*) FROM evolution_runs").fetchone()
     assert rows[0] == 1
+
+
+def test_verify_rejects_reviewer_matching_persisted_implementation_identity(
+    tmp_path, monkeypatch
+):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    for stage in STAGES[: STAGES.index("VERIFY")]:
+        controller.record_evidence(run["run_id"], stage, evidence(stage))
+        controller.advance(run["run_id"])
+    # The VERIFY payload omits worker_id: the identity must come from IMPLEMENT.
+    payload = evidence("VERIFY", reviewer="implementation-worker")
+    payload.pop("worker_id", None)
+    with pytest.raises(EvolutionError, match="independent_reviewer"):
+        controller.record_evidence(run["run_id"], "VERIFY", payload)
+
+
+def test_verify_accepts_independent_reviewer_without_repeated_identity(
+    tmp_path, monkeypatch
+):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    for stage in STAGES[: STAGES.index("VERIFY")]:
+        controller.record_evidence(run["run_id"], stage, evidence(stage))
+        controller.advance(run["run_id"])
+    payload = evidence("VERIFY", reviewer="independent-reviewer")
+    payload.pop("worker_id", None)
+    recorded = controller.record_evidence(run["run_id"], "VERIFY", payload)
+    assert recorded["stages"]["VERIFY"]["state"] == "EVIDENCE_RECORDED"
+    assert (
+        recorded["implementation_identity"] == "implementation-worker"
+    )

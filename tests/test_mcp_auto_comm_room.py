@@ -389,3 +389,37 @@ def test_auto_comm_room_mcp_tools_are_async_wrappers():
     )
     for name in names:
         assert mcp_server.mcp._tool_manager.get_tool(name).is_async is True
+
+
+def test_auto_comm_room_idempotency_is_scoped_to_the_room():
+    first = mcp_server.cknexus_auto_comm_room(
+        room_id="room-idem-scope-a",
+        content="reply with your role A",
+        participants=["engineer"],
+        idempotency_key="shared-idem-key",
+    )
+    second = mcp_server.cknexus_auto_comm_room(
+        room_id="room-idem-scope-b",
+        content="reply with your role B",
+        participants=["engineer"],
+        idempotency_key="shared-idem-key",
+    )
+    assert first["ok"] is True and second["ok"] is True
+    assert first["response_count"] == second["response_count"] == 1
+    assert first["responses"][0]["content"] != second["responses"][0]["content"]
+
+
+def test_auto_comm_room_rejects_default_expansion_over_participant_limit():
+    bus = mcp_server.get_system().team.message_bus
+    registered = []
+    try:
+        for index in range(21):
+            agent = f"expansion-agent-{index}"
+            bus.register(agent, lambda message: "ok")
+            registered.append(agent)
+        result = mcp_server.cknexus_auto_comm_room(content="hi")
+    finally:
+        for agent in registered:
+            bus.unregister(agent)
+    assert result["ok"] is False
+    assert result["error_code"] == "INVALID_INPUT"
