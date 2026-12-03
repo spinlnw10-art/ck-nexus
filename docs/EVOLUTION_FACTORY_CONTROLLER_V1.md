@@ -82,11 +82,11 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 
 Generate the reviewer's key pair on a separate, trusted reviewer device. Keep the private key outside the repository; key generation refuses to overwrite files.
 
-    python scripts/evolution_verifier.py keygen --key-id reviewer-01 --private-key-out "$HOME/.ck-nexus/reviewer-01.key" --public-key-out "$HOME/.ck-nexus/reviewer-01.pub"
+    python scripts/evolution_verifier.py keygen --key-id REVIEWER_GITHUB_LOGIN --private-key-out "$HOME/.ck-nexus/REVIEWER_GITHUB_LOGIN.key" --public-key-out "$HOME/.ck-nexus/REVIEWER_GITHUB_LOGIN.pub"
 
 Copy only the public key value into the CK-NEXUS host's protected environment configuration as JSON:
 
-    CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON='{"reviewer-01":"BASE64URL_PUBLIC_KEY"}'
+    CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON='{"REVIEWER_GITHUB_LOGIN":"BASE64URL_PUBLIC_KEY"}'
 
 The host also needs the existing identity authority's CKNEXUS_OMNI_IDENTITY_SECRET_HEX and a short-lived owner/admin token supplied through CKNEXUS_EVOLUTION_CREATOR_TOKEN. Do not commit either value.
 
