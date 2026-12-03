@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from creator_app.evolution import EvolutionController, EvolutionError
@@ -15,6 +16,7 @@ def main() -> int:
     create.add_argument("--title", required=True)
     create.add_argument("--objective", required=True)
     create.add_argument("--source-sha", required=True)
+    create.add_argument("--creator-token", default=os.environ.get("CKNEXUS_EVOLUTION_CREATOR_TOKEN"))
     record = commands.add_parser("record", help="record JSON evidence for the current stage")
     record.add_argument("--run-id", required=True)
     record.add_argument("--stage", required=True)
@@ -31,7 +33,10 @@ def main() -> int:
     try:
         if args.command == "create":
             result = controller.create(
-                title=args.title, objective=args.objective, source_sha=args.source_sha
+                title=args.title,
+                objective=args.objective,
+                source_sha=args.source_sha,
+                creator_token=args.creator_token
             )
         elif args.command == "record":
             raw = args.evidence_json if args.evidence_json is not None else sys.stdin.read()
