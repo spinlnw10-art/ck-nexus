@@ -24,7 +24,7 @@ The controller stores run state and structured evidence in a fixed SQLite databa
 | TEST | Commands, all-zero exit codes, regression PASS |
 | SECURITY | Secret scan, dependency scan, static analysis PASS |
 | GITHUB_CANDIDATE | Draft PR URL, exact head SHA, isolated feature branch, main base |
-| PULL_REQUEST | Exact head SHA and required GitHub checks `test`, `preflight`, `attack-regression` successful |
+| PULL_REQUEST | Exact head SHA and every configured required GitHub check (`test`, `preflight`, `attack-regression`) successful on that same SHA |
 | VERIFY | Blocked until a cryptographically authenticated independent verifier identity is configured |
 | RELEASE | Explicit owner approval, exact release subject, Q10-Q16 all PASS |
 
@@ -66,7 +66,7 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - TEST requires every recorded command exit code to be zero and regression_result=PASS.
 - SECURITY requires secret, dependency, and static-analysis results to be PASS.
 - A draft GitHub candidate may be opened only after TEST and SECURITY have passed.
-- PULL_REQUEST requires all three configured required checks to report success on the exact head SHA.
+- PULL_REQUEST requires all three controller-configured required checks to report success, with each check record explicitly bound to the exact candidate head SHA; missing, failed, malformed, or mismatched checks are rejected.
 - VERIFY is fail-closed: a caller-supplied reviewer name is not authentication. Evidence is rejected until a cryptographically authenticated verifier adapter proves a separate execution identity.
 - RELEASE requires owner_approval=true and current Q10-Q16 PASS evidence bound to the exact release subject.
 - Auto-merge, auto-deploy, production mutation, and third-party installation remain disabled.
