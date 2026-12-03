@@ -18,7 +18,6 @@ import tempfile
 import time
 from pathlib import Path
 
-
 ATTESTATION_ISSUER = "ck-nexus-evolution-verifier"
 KEY_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}$")
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
