@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import re
+import hashlib
 import secrets
 import sys
 import time
@@ -68,8 +69,10 @@ def sign(args: argparse.Namespace) -> int:
         raise SystemExit("invalid run id")
     if not re.fullmatch(r"[0-9a-f]{40}", args.candidate_sha):
         raise SystemExit("invalid candidate SHA")
-    if not re.fullmatch(r"[0-9a-f]{64}", args.diff_sha256):
-        raise SystemExit("invalid diff SHA-256")
+    diff_path = Path(args.diff_file)
+    if not diff_path.is_file():
+        raise SystemExit("reviewed diff file does not exist")
+    diff_sha256 = hashlib.sha256(diff_path.read_bytes()).hexdigest()
     if not 60 <= args.ttl_seconds <= 900:
         raise SystemExit("TTL must be between 60 and 900 seconds")
     encoded = Path(args.private_key_file).read_text(encoding="ascii").strip()
@@ -84,7 +87,7 @@ def sign(args: argparse.Namespace) -> int:
         "aud": args.run_id,
         "stage": "VERIFY",
         "candidate_sha": args.candidate_sha,
-        "diff_sha256": args.diff_sha256,
+        "diff_sha256": diff_sha256,
         "result": "VERIFIED",
         "issued_at": now,
         "expires_at": now + args.ttl_seconds,
@@ -112,7 +115,7 @@ def main() -> int:
     signer.add_argument("--private-key-file", required=True)
     signer.add_argument("--run-id", required=True)
     signer.add_argument("--candidate-sha", required=True)
-    signer.add_argument("--diff-sha256", required=True)
+    signer.add_argument("--diff-file", required=True, help="exact PR diff file reviewed by the reviewer")
     signer.add_argument("--ttl-seconds", type=int, default=300)
     signer.set_defaults(func=sign)
     args = parser.parse_args()
