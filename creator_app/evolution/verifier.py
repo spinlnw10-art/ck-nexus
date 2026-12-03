@@ -14,7 +14,6 @@ from typing import Any, Mapping
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
-from creator_app.evolution.controller import _canonical_json
 
 
 KEY_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,127}$")
@@ -38,6 +37,12 @@ class VerifiedAttestation:
     nonce: str
     issued_at: int
     expires_at: int
+
+
+def _canonical_json(value: dict[str, Any]) -> str:
+    import json
+
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def _decode_b64url(value: Any) -> bytes:
