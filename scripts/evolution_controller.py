@@ -15,6 +15,7 @@ def main() -> int:
     create.add_argument("--title", required=True)
     create.add_argument("--objective", required=True)
     create.add_argument("--source-sha", required=True)
+    create.add_argument("--worker-id", default=None)
     record = commands.add_parser("record", help="record JSON evidence for the current stage")
     record.add_argument("--run-id", required=True)
     record.add_argument("--stage", required=True)
@@ -31,7 +32,8 @@ def main() -> int:
     try:
         if args.command == "create":
             result = controller.create(
-                title=args.title, objective=args.objective, source_sha=args.source_sha
+                title=args.title, objective=args.objective, source_sha=args.source_sha,
+                worker_id=args.worker_id,
             )
         elif args.command == "record":
             raw = args.evidence_json if args.evidence_json is not None else sys.stdin.read()

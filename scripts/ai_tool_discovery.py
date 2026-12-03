@@ -9,6 +9,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,13 +27,17 @@ from creator_app.global_knowledge.tool_discovery import (
 )
 
 
-def _kind_for(title: str, snippet: str, query: str) -> ToolKind:
-    text = f"{title} {snippet} {query}".casefold()
+def _kind_for(title: str, snippet: str) -> ToolKind:
+    # Classify from the candidate's own title/snippet only; the search query is
+    # provenance (source_query) and must not drive the kind.
+    text = f"{title} {snippet}".casefold()
     if "mcp" in text or "model context protocol" in text:
         return ToolKind.MCP
     if "sdk" in text:
         return ToolKind.SDK
-    if "api" in text:
+    # Match abbreviated type names as complete tokens so "Capital" does not
+    # accidentally classify as API.
+    if re.search(r"\bapi\b", text):
         return ToolKind.API
     if "dataset" in text or "open data" in text:
         return ToolKind.DATA_SOURCE
@@ -66,7 +71,7 @@ async def collect_candidates(
                         name=hit.title or hit.url,
                         url=hit.url,
                         description=hit.snippet[:2000],
-                        kind=_kind_for(hit.title, hit.snippet, search_query),
+                        kind=_kind_for(hit.title, hit.snippet),
                         source_query=search_query,
                         observed_at=observed_at,
                         review_state=ReviewState.OBSERVED,

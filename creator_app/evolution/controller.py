@@ -93,7 +93,9 @@ class EvolutionController:
         finally:
             connection.close()
 
-    def create(self, *, title: str, objective: str, source_sha: str) -> dict[str, Any]:
+    def create(
+        self, *, title: str, objective: str, source_sha: str, worker_id: str | None = None
+    ) -> dict[str, Any]:
         title = title.strip()
         objective = objective.strip()
         if not title or len(title) > 200:
@@ -111,6 +113,7 @@ class EvolutionController:
             "created_at": _now(),
             "updated_at": _now(),
             "baseline_sha": source_sha,
+            "worker_id": worker_id,
             "candidate_sha": None,
             "current_stage": STAGES[0],
             "status": "IN_PROGRESS",
@@ -164,6 +167,11 @@ class EvolutionController:
             if not isinstance(subject_sha, str) or subject_sha != expected_sha:
                 raise EvolutionError("evidence_subject_sha_mismatch")
 
+            if stage == "VERIFY":
+                reviewer = payload.get("reviewer")
+                run_worker = record.get("worker_id")
+                if isinstance(run_worker, str) and run_worker.strip() and reviewer == run_worker:
+                    raise EvolutionError("independent_reviewer_must_differ_from_implementation")
             self._validate_stage_payload(stage, payload)
             record["stages"][stage] = {
                 "state": "EVIDENCE_RECORDED",
@@ -190,6 +198,14 @@ class EvolutionController:
             if entry["state"] != "EVIDENCE_RECORDED" or not entry.get("evidence"):
                 raise EvolutionError("current_stage_requires_evidence")
             self._verify_evidence_integrity(entry["evidence"])
+            # Preserve integrity of already-completed stages as well.
+            for earlier_stage in STAGES[: STAGES.index(stage)]:
+                earlier_entry = record["stages"].get(earlier_stage, {})
+                if (
+                    earlier_entry.get("state") in {"COMPLETE", "EVIDENCE_RECORDED"}
+                    and earlier_entry.get("evidence")
+                ):
+                    self._verify_evidence_integrity(earlier_entry["evidence"])
             self._validate_stage_result(stage, entry["evidence"].get("result"))
             entry["state"] = "COMPLETE"
             index = STAGES.index(stage)
@@ -212,8 +228,11 @@ class EvolutionController:
             return self._load_with_connection(connection, run_id)
 
     def _validate_stage_payload(self, stage: str, payload: dict[str, Any]) -> None:
-        if stage == "SANDBOX" and payload.get("isolation_verified") is not True:
-            raise EvolutionError("sandbox_isolation_not_verified")
+        if stage == "SANDBOX":
+            if payload.get("isolation_verified") is not True:
+                raise EvolutionError("sandbox_isolation_not_verified")
+            if payload.get("baseline_sha") != payload.get("subject_sha"):
+                raise EvolutionError("sandbox_baseline_sha_mismatch")
         if stage == "IMPLEMENT" and not SHA_RE.fullmatch(str(payload.get("candidate_sha", ""))):
             raise EvolutionError("candidate_sha_must_be_full_git_commit")
         if stage == "TEST":
@@ -254,8 +273,25 @@ class EvolutionController:
         if stage == "VERIFY":
             if payload.get("result") != "VERIFIED":
                 raise EvolutionError("independent_verification_required")
-            if not isinstance(payload.get("reviewer"), str) or not payload["reviewer"].strip():
+            reviewer = payload.get("reviewer")
+            if not isinstance(reviewer, str) or not reviewer.strip():
                 raise EvolutionError("independent_reviewer_required")
+            # The reviewer must be an authenticated identity distinct from the
+            # implementation identity; a nonblank string alone is not proof.
+            implementation_identities = {
+                payload.get(key)
+                for key in (
+                    "worker_id",
+                    "implementation_identity",
+                    "implementer",
+                    "author",
+                    "worker",
+                    "candidate_author",
+                )
+                if isinstance(payload.get(key), str) and payload.get(key).strip()
+            }
+            if reviewer in implementation_identities:
+                raise EvolutionError("independent_reviewer_must_differ_from_implementation")
             if not DIGEST_RE.fullmatch(str(payload.get("diff_sha256", ""))):
                 raise EvolutionError("diff_sha256_invalid")
         if stage == "RELEASE":

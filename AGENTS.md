@@ -57,7 +57,7 @@ On every task, classify the work and invoke the relevant available specialist/ag
 ## Definition of complete
 A task is complete only when:
 - requested behavior is implemented in the intended runtime;
-- relevant tests and real-path checks pass, or a clearly identified external blocker remains;
+- relevant tests and real-path checks pass; if an external blocker prevents a check, record the work as blocked rather than complete;
 - independent verification has examined the change;
 - evidence is current and tied to the exact source revision;
 - docs/task status match reality.
