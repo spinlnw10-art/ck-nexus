@@ -224,6 +224,24 @@ class EvolutionController:
                 raise EvolutionError("evidence_subject_sha_mismatch")
 
             self._validate_stage_payload(stage, payload)
+            verified_attestation = None
+            if stage == "VERIFY":
+                verified_attestation = self._verify_verifier_attestation(
+                    run_id, record, payload
+                )
+                try:
+                    connection.execute(
+                        "INSERT INTO evolution_verifier_nonces "
+                        "(nonce, run_id, verifier_id, consumed_at) VALUES (?, ?, ?, ?)",
+                        (
+                            verified_attestation.nonce,
+                            run_id,
+                            verified_attestation.verifier_id,
+                            _now(),
+                        ),
+                    )
+                except sqlite3.IntegrityError:
+                    raise EvolutionError("verifier_attestation_replayed") from None
             record["stages"][stage] = {
                 "state": "EVIDENCE_RECORDED",
                 "recorded_at": _now(),
@@ -232,6 +250,15 @@ class EvolutionController:
                     "subject_sha": subject_sha,
                     "result": payload.get("result", "RECORDED"),
                     "payload": payload,
+                    **(
+                        {
+                            "verifier_id": verified_attestation.verifier_id,
+                            "verifier_nonce": verified_attestation.nonce,
+                            "verifier_issued_at": verified_attestation.issued_at,
+                        }
+                        if verified_attestation is not None
+                        else {}
+                    ),
                 },
             }
             if stage == "IMPLEMENT":
