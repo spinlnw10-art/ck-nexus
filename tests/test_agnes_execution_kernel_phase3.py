@@ -64,7 +64,9 @@ def test_cgroup_v2_doctor_is_truthful():
     assert health["unified_v2"] is UNIFIED_CGROUP_V2_HOST
     if UNIFIED_CGROUP_V2_HOST:
         # This CI/sandbox mounts cgroup2 read-only, so Phase 3 must not fake enforcement.
-        assert health["ready"] is (health["delegated_writable"] and not health["missing_controllers"])
+        assert health["ready"] is (
+            health["delegated_writable"] and not health["missing_controllers"]
+        )
     else:
         # cgroup v1 host: delegated enforcement must stay unavailable, never "ready".
         assert health["ready"] is False
