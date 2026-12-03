@@ -54,8 +54,8 @@ def test_provider_key_route_requires_access_token_when_configured(tmp_path: Path
 
 
 def test_provider_validation_does_not_return_exception_details(monkeypatch) -> None:
-    from urllib.error import URLError
     from creator_app import provider_hub
+    from urllib.error import URLError
 
     def fail_request(*args, **kwargs):
         raise URLError("sensitive traceback and credential material")
