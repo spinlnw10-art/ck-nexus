@@ -253,7 +253,12 @@ class EvolutionController:
                 if not isinstance(item, dict):
                     raise EvolutionError("required_github_checks_not_all_success")
                 name, conclusion = item.get("name"), item.get("conclusion")
-                if not isinstance(name, str) or not name or conclusion != "success":
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or conclusion != "success"
+                    or item.get("head_sha") != payload.get("subject_sha")
+                ):
                     raise EvolutionError("required_github_checks_not_all_success")
                 completed[name] = conclusion
             if not REQUIRED_GITHUB_CHECKS.issubset(completed):
@@ -262,12 +267,6 @@ class EvolutionController:
             # Caller-supplied reviewer text is not proof of authenticated identity.
             # Keep this gate closed until a trusted independent-verifier adapter exists.
             raise EvolutionError("independent_verifier_authentication_unavailable")
-            if payload.get("result") != "VERIFIED":
-                raise EvolutionError("independent_verification_required")
-            if not isinstance(payload.get("reviewer"), str) or not payload["reviewer"].strip():
-                raise EvolutionError("independent_reviewer_required")
-            if not DIGEST_RE.fullmatch(str(payload.get("diff_sha256", ""))):
-                raise EvolutionError("diff_sha256_invalid")
         if stage == "RELEASE":
             if payload.get("owner_approval") is not True:
                 raise EvolutionError("explicit_owner_release_approval_required")
