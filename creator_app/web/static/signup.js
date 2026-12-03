@@ -42,9 +42,8 @@ function renderGrid() {
         <span class="label" id="lbl-${p.slug}">Not scanned</span>
       </div>
       <div class="provider-actions">
-        <a href="${p.signup_url}" target="_blank" class="btn-action">🔑 Get Key</a>
-        <a href="${p.docs_url}" target="_blank" class="btn-action">📖 Docs</a>
-        <button class="btn-action" onclick="validateOne('${p.slug}')">✅ Validate</button>
+        <a href="${p.signup_url}" target="_blank" rel="noopener noreferrer" class="btn-action">เปิดเว็บสร้าง Key</a>
+        <button class="btn-action" onclick="selectProvider('${p.slug}')">เลือก Provider</button>
       </div>
     </div>
   `).join('');
@@ -100,7 +99,7 @@ function updateCards(data) {
     card.classList.toggle('active', d.has_key);
     dot.classList.toggle('active', d.has_key);
     lbl.classList.toggle('active', d.has_key);
-    lbl.textContent = d.has_key ? `✅ Active (${d.key_preview})` : '❌ No key';
+    lbl.textContent = d.has_key ? `มี Key แล้ว (${d.key_preview})` : 'ยังไม่ได้เชื่อมต่อ';
   });
 }
 
@@ -132,22 +131,37 @@ async function validateOne(slug) {
   } catch { lbl.textContent = '❌ Connection error'; lbl.style.color = 'var(--hub-red)'; }
 }
 
+function selectProvider(slug) {
+  const sel = document.getElementById('provSelect');
+  sel.value = slug;
+  const provider = providers.find(p => p.slug === slug);
+  const msg = document.getElementById('formMsg');
+  if (provider) {
+    msg.textContent = `เปิดเว็บ ${provider.name} แล้วสร้าง API Key จากนั้นวาง Key ในช่องด้านล่าง`;
+    document.getElementById('keyInput').focus();
+  }
+}
+
 async function addKey() {
   const slug = document.getElementById('provSelect').value;
   const key = document.getElementById('keyInput').value;
   const msg = document.getElementById('formMsg');
   if (!slug || !key) { msg.innerHTML = '<span style="color:var(--hub-red)">⚠️ Select provider and enter key</span>'; return; }
   try {
+    const token = document.getElementById('access-token').value.trim() || sessionStorage.getItem('cknexus_access_token') || '';
+    if (token) sessionStorage.setItem('cknexus_access_token', token);
+    const headers = {'Content-Type':'application/json'};
+    if (token) headers.Authorization = `Bearer ${token}`;
     const r = await fetch(`${API}/${slug}/set-key`, {
-      method: 'POST', headers: {'Content-Type':'application/json'},
+      method: 'POST', headers,
       body: JSON.stringify({key}),
     });
     const d = await r.json();
     if (d.success) {
-      msg.innerHTML = `<span style="color:var(--hub-green)">✅ Key set for ${slug}</span>`;
+      msg.textContent = d.runtime_ready ? 'ตรวจสอบ Key ผ่านแล้ว (OpenAI พร้อมส่งให้ runtime ใน session นี้)' : 'ตรวจสอบ Key ผ่านแล้ว แต่ Provider นี้ยังไม่ถูกต่อเข้ากับระบบเรียกโมเดล';
       document.getElementById('keyInput').value = '';
       runScan();
-    } else { msg.innerHTML = `<span style="color:var(--hub-red)">❌ ${d.error}</span>`; }
+    } else { msg.textContent = d.detail || d.error || 'Connection failed'; }
   } catch { msg.innerHTML = '<span style="color:var(--hub-red)">❌ Backend not connected</span>'; }
 }
 
