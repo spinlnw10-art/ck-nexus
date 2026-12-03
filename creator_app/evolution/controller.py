@@ -51,6 +51,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 RUN_ID_RE = re.compile(r"^evo-[0-9a-f]{32}$")
+REQUIRED_GITHUB_CHECKS = frozenset({"test", "preflight", "attack-regression"})
 
 
 class EvolutionError(ValueError):
@@ -212,8 +213,11 @@ class EvolutionController:
             return self._load_with_connection(connection, run_id)
 
     def _validate_stage_payload(self, stage: str, payload: dict[str, Any]) -> None:
-        if stage == "SANDBOX" and payload.get("isolation_verified") is not True:
-            raise EvolutionError("sandbox_isolation_not_verified")
+        if stage == "SANDBOX":
+            if payload.get("isolation_verified") is not True:
+                raise EvolutionError("sandbox_isolation_not_verified")
+            if payload.get("baseline_sha") != payload.get("subject_sha"):
+                raise EvolutionError("sandbox_baseline_sha_mismatch")
         if stage == "IMPLEMENT" and not SHA_RE.fullmatch(str(payload.get("candidate_sha", ""))):
             raise EvolutionError("candidate_sha_must_be_full_git_commit")
         if stage == "TEST":
@@ -242,16 +246,22 @@ class EvolutionController:
             if payload.get("head_sha") != payload.get("subject_sha"):
                 raise EvolutionError("pull_request_head_sha_mismatch")
             checks = payload.get("required_checks")
-            required = {"test", "preflight", "attack-regression"}
             if not isinstance(checks, list) or not checks:
                 raise EvolutionError("required_github_checks_not_all_success")
-            completed = {
-                item.get("name"): item.get("conclusion")
-                for item in checks if isinstance(item, dict)
-            }
-            if any(completed.get(name) != "success" for name in required):
+            completed: dict[str, str] = {}
+            for item in checks:
+                if not isinstance(item, dict):
+                    raise EvolutionError("required_github_checks_not_all_success")
+                name, conclusion = item.get("name"), item.get("conclusion")
+                if not isinstance(name, str) or not name or conclusion != "success":
+                    raise EvolutionError("required_github_checks_not_all_success")
+                completed[name] = conclusion
+            if not REQUIRED_GITHUB_CHECKS.issubset(completed):
                 raise EvolutionError("required_github_checks_not_all_success")
         if stage == "VERIFY":
+            # Caller-supplied reviewer text is not proof of authenticated identity.
+            # Keep this gate closed until a trusted independent-verifier adapter exists.
+            raise EvolutionError("independent_verifier_authentication_unavailable")
             if payload.get("result") != "VERIFIED":
                 raise EvolutionError("independent_verification_required")
             if not isinstance(payload.get("reviewer"), str) or not payload["reviewer"].strip():
