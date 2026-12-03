@@ -5,7 +5,8 @@ from creator_app.global_knowledge.connectors.searxng import (
     SearxngSearchResult,
     SearxngStatus,
 )
-from scripts.ai_tool_discovery import collect_candidates
+from creator_app.global_knowledge.tool_discovery import ToolKind
+from scripts.ai_tool_discovery import _kind_for, collect_candidates
 
 
 class FakeSearxng:
@@ -61,3 +62,11 @@ def test_tool_discovery_records_provider_failure_without_promoting():
     assert result["candidate_count"] == 0
     assert len(result["provider_failures"]) == 2
     assert result["execution_authorized"] is False
+
+
+def test_candidate_kind_uses_metadata_and_matches_abbreviations_as_tokens():
+    assert _kind_for("Weather API", "Forecast service", "MCP tools") is ToolKind.API
+    assert _kind_for("Capital markets dataset", "Financial records", "financial datasets") is ToolKind.DATA_SOURCE
+    assert _kind_for("Capital markets dataset", "Financial records") is ToolKind.DATA_SOURCE
+    assert _kind_for("Weather service", "Forecasts", "MCP server") is ToolKind.UNKNOWN
+    assert _kind_for("API", "Public endpoint") is ToolKind.API
