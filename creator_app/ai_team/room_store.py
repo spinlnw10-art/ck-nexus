@@ -1,7 +1,7 @@
 """Durable storage for auto-communication room messages.
 
 This module is intentionally additive: it persists ``AgentMessage`` records to a
-local SQLite database (or a caller-supplied path) without changing the
+fixed local SQLite database without changing the
 in-memory bus behaviour. Production deployments can swap the backend for D1 by
 implementing the same small interface.
 """
@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 import os
-import re
+import pwd
 import sqlite3
-import tempfile
+import stat
 import threading
 from contextlib import closing
 from pathlib import Path
@@ -20,10 +20,10 @@ from typing import Protocol
 
 from creator_app.ai_team.auto_response import AgentMessage
 
-DEFAULT_ROOM_DB_ENV = "CKNEXUS_ROOM_DB"
-DEFAULT_ROOM_DB_PATH = "cknexus_rooms.sqlite3"
-DEFAULT_ROOM_DB_ROOT = tempfile.gettempdir()
-_ROOM_DB_FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.sqlite3\Z")
+DEFAULT_ROOM_DB_PATH = (
+    Path(pwd.getpwuid(os.getuid()).pw_dir)
+    / ".local" / "share" / "ck-nexus" / "rooms.sqlite3"
+)
 
 
 class RoomStore(Protocol):
@@ -42,21 +42,29 @@ class RoomStore(Protocol):
 class SqliteRoomStore:
     """SQLite-backed implementation of :class:`RoomStore`."""
 
-    def __init__(self, db_path: str | Path | None = None) -> None:
-        raw_path = (
-            db_path
-            if db_path is not None
-            else os.getenv(DEFAULT_ROOM_DB_ENV, DEFAULT_ROOM_DB_PATH)
-        )
-        self._path = self._resolve_db_path(raw_path)
+    def __init__(self) -> None:
+        self._path = DEFAULT_ROOM_DB_PATH
         self._lock = threading.Lock()
         self._init_schema()
 
-    def _resolve_db_path(self, db_path: str | Path) -> Path:
-        filename = str(db_path)
-        if not _ROOM_DB_FILENAME_RE.fullmatch(filename):
-            raise ValueError("Database path must be a simple .sqlite3 filename")
-        return Path(DEFAULT_ROOM_DB_ROOT).resolve() / filename
+    def _prepare_private_path(self) -> None:
+        parent = self._path.parent
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_info = parent.lstat()
+        if (
+            stat.S_ISLNK(parent_info.st_mode)
+            or not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != os.getuid()
+        ):
+            raise PermissionError("Room database directory is not privately owned")
+        os.chmod(parent, 0o700)
+        if self._path.is_symlink():
+            raise PermissionError("Room database path must not be a symbolic link")
+        if self._path.exists():
+            file_info = self._path.lstat()
+            if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != os.getuid():
+                raise PermissionError("Room database file is not privately owned")
+            os.chmod(self._path, 0o600)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._path), timeout=5.0)
@@ -64,7 +72,7 @@ class SqliteRoomStore:
         return conn
 
     def _init_schema(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._prepare_private_path()
         with self._lock, closing(self._connect()) as conn, conn:
             conn.execute(
                 """
@@ -88,6 +96,7 @@ class SqliteRoomStore:
                 "ON room_messages(conversation_id)"
             )
             conn.commit()
+        os.chmod(self._path, 0o600)
 
     def append(self, message: AgentMessage) -> None:
         try:
@@ -191,3 +200,7 @@ def reset_room_store_for_tests(store: SqliteRoomStore | None = None) -> None:
     global _STORE
     with _STORE_LOCK:
         _STORE = store
+
+✅ Process 95787 has finished execution
+
+[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

@@ -27,7 +27,7 @@ Never edit branch publish/pr-449-workspace-worker. The protected worktree at /wo
 4. Default participant expansion excludes the sender and enforces the 20-participant limit after expansion.
 5. SQLite connections are explicitly closed. Recent status reads request at most 100 durable messages at the database query.
 6. MCP room tools are registered as async wrappers and move synchronous storage/history work to worker threads.
-7. Room DB and live-feed configuration accept validated filename-only values under the platform temporary directory. Absolute paths and traversal are rejected. CKNEXUS_ROOM_DB_ROOT is no longer used.
+7. Room DB and live-feed paths are fixed under the current service user's ~/.local/share/ck-nexus; caller and environment path overrides are removed. The private directory is owner-only (0700) and the DB/feed files are owner-only (0600).
 8. Evolution controller persists the implementation identity from IMPLEMENT evidence, rejects a same-identity reviewer, validates result admissibility before locking a stage, requires one successful exit code per non-empty command, and treats repeated advance on COMPLETE as idempotent.
 9. Discovery type detection matches cli, mcp, and sdk as complete tokens. Empty discovery is a valid recorded observation. The local discovery script continues through all tracks and returns failure after cleanup if any track has an unexpected error.
 10. AI Product Factory discovery is non-blocking so deterministic tests and lint still run. Agent instructions distinguish runtime tasks from research-only deliverables.
@@ -58,3 +58,7 @@ Never edit branch publish/pr-449-workspace-worker. The protected worktree at /wo
 - Do not paste secrets into chat. Use the approved secret store/UI only.
 - Do not change the existing provider credential files as part of this PR.
 - Do not claim merge, deployment, or production readiness.
+
+✅ Process 95851 has finished execution
+
+[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

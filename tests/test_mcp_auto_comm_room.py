@@ -1,8 +1,18 @@
 from __future__ import annotations
 
+import pytest
+
 import creator_app.agnes.mcp_server as mcp_server
+import creator_app.ai_team.room_store as room_store
 from creator_app.ai_team.auto_response import AgentMessage
 
+
+@pytest.fixture(autouse=True)
+def isolate_room_store_for_mcp_tests(monkeypatch, tmp_path):
+    monkeypatch.setattr(room_store, "DEFAULT_ROOM_DB_PATH", tmp_path / "rooms.sqlite3")
+    room_store.reset_room_store_for_tests(None)
+    yield
+    room_store.reset_room_store_for_tests(None)
 
 def test_auto_comm_room_rejects_empty_content():
     result = mcp_server.cknexus_auto_comm_room(content="   ")
@@ -378,3 +388,7 @@ def test_auto_comm_room_mcp_tools_are_async_wrappers():
     )
     for name in names:
         assert mcp_server.mcp._tool_manager.get_tool(name).is_async is True
+
+✅ Process 95913 has finished execution
+
+[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import creator_app.ai_team.room_store as room_store
 from creator_app.ai_team import live_room
 from creator_app.ai_team.live_room import (
     LiveFeed,
@@ -20,10 +21,17 @@ from creator_app.ai_team.live_room import (
 )
 
 
+@pytest.fixture(autouse=True)
+def isolate_room_store_for_live_tests(monkeypatch, tmp_path):
+    monkeypatch.setattr(room_store, "DEFAULT_ROOM_DB_PATH", tmp_path / "rooms.sqlite3")
+    room_store.reset_room_store_for_tests(None)
+    yield
+    room_store.reset_room_store_for_tests(None)
+
+
 @pytest.fixture()
 def isolated(monkeypatch, tmp_path):
-    monkeypatch.setattr(live_room, "LIVE_ROOT_DEFAULT", str(tmp_path))
-    monkeypatch.setenv("CKNEXUS_LIVE_FEED", "live.jsonl")
+    monkeypatch.setattr(live_room, "LIVE_FEED_DEFAULT", tmp_path / "live.jsonl")
     monkeypatch.delenv("CKNEXUS_LIVE_LANE_OWNERS", raising=False)
     reset_live_window_for_tests(None)
     yield tmp_path
@@ -48,6 +56,7 @@ def test_live_feed_file_is_owner_only(isolated):
 
     mode = stat.S_IMODE(os.stat(isolated / "live.jsonl").st_mode)
     assert mode == 0o600
+    assert stat.S_IMODE(os.stat(isolated).st_mode) == 0o700
 
 
 def test_live_feed_is_visible_from_another_process(isolated):
@@ -55,8 +64,9 @@ def test_live_feed_is_visible_from_another_process(isolated):
 
     script = (
         "import json, sys\n"
+        "from pathlib import Path\n"
         "from creator_app.ai_team import live_room\n"
-        f"live_room.LIVE_ROOT_DEFAULT = {str(isolated)!r}\n"
+        f"live_room.LIVE_FEED_DEFAULT = Path({str(isolated)!r}) / 'live.jsonl'\n"
         "from creator_app.ai_team.live_room import LiveFeed\n"
         "events = LiveFeed().events()\n"
         "print(json.dumps([[e.agent, e.task, e.seq] for e in events]))\n"
@@ -130,9 +140,9 @@ def test_events_since_seq_filters(isolated):
     assert [event.task for event in feed.events(since_seq=first.seq)] == ["two"]
 
 
-def test_live_feed_path_must_stay_inside_root(isolated):
-    assert live_feed_path().parent == isolated
-    with pytest.raises(ValueError, match="simple .jsonl filename"):
+def test_live_feed_path_is_not_caller_configurable(isolated):
+    assert live_feed_path() == isolated / "live.jsonl"
+    with pytest.raises(TypeError):
         LiveFeed(isolated.parent / "outside.jsonl")
 
 
@@ -144,3 +154,13 @@ def test_live_window_survives_unavailable_room_store(isolated, monkeypatch):
     assert result["ok"] is True
     assert result["reply_event"] is not None
     assert [event.agent for event in window.feed.events()] == ["buffy", "gpt"]
+
+
+
+def test_live_feed_ignores_environment_path_override(isolated, monkeypatch):
+    monkeypatch.setenv("CKNEXUS_LIVE_FEED", str(isolated.parent / "unsafe.jsonl"))
+    assert live_feed_path() == isolated / "live.jsonl"
+
+✅ Process 95882 has finished execution
+
+[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

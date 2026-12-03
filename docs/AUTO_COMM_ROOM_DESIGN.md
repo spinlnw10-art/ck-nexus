@@ -178,7 +178,7 @@ Every response includes:
 ## 11. Out of scope / Blockers
 
 - **Scheduled/auto-triggered rooms**: out of scope (on-demand tool call only) to avoid runaway loops.
-- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort). `CKNEXUS_ROOM_DB` accepts a validated filename only; the database is stored under the platform temporary directory. Absolute paths and path traversal are rejected. Room status and analysis merge durable and in-memory history, preferring the stored copy for duplicate message IDs.
+- **Durable room persistence**: implemented via `SqliteRoomStore` (best-effort) at the fixed private path ~/.local/share/ck-nexus/rooms.sqlite3. Callers and environment variables cannot override the path. The parent directory is owner-only (0700) and the database file is owner-only (0600). Room status and analysis merge durable and in-memory history, preferring the stored copy for duplicate message IDs.
 - **Cross-process/remote rooms**: out of scope; single MCP process only.
 - **Production promotion**: forbidden; NO-GO remains.
 - **Merge main / deploy**: forbidden without explicit approval.
@@ -206,7 +206,7 @@ Every response includes:
 Status: implemented in `creator_app/ai_team/live_room.py` + MCP tools; coordination-only, NO-GO remains.
 
 - Shared feed: JSON Lines file (`CKNEXUS_LIVE_FEED`, default `/tmp/cknexus_live_feed.jsonl`),
-  stored under the platform temporary directory using a validated filename, so both development agents
+  stored in the owner-only application directory, so both development agents
   (`buffy` in this chat, `gpt` in VS Code) read the same live state.
 - Every event is bounded (task 160, detail 240 chars, max 8 files) and secret-like text is
   redacted before it is written or returned.
@@ -216,3 +216,7 @@ Status: implemented in `creator_app/ai_team/live_room.py` + MCP tools; coordinat
   `ack` through `AgentMessageBus` (room `live-dev`), persisted to the durable room store.
 - MCP tools: `cknexus_live_post`, `cknexus_live_read`, `cknexus_live_window`.
 - Small terminal window: `python scripts/ck-live-window.py [--once] [--interval 2] [--width 72]`.
+
+✅ Process 95818 has finished execution
+
+[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]

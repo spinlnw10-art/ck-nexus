@@ -16,8 +16,9 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import pwd
 import re
-import tempfile
+import stat
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -25,10 +26,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-LIVE_FEED_ENV = "CKNEXUS_LIVE_FEED"
-LIVE_FEED_DEFAULT = "cknexus_live_feed.jsonl"
-LIVE_ROOT_DEFAULT = tempfile.gettempdir()
-_LIVE_FEED_FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.jsonl\Z")
+LIVE_FEED_DEFAULT = (
+    Path(pwd.getpwuid(os.getuid()).pw_dir)
+    / ".local" / "share" / "ck-nexus" / "live.jsonl"
+)
 LIVE_LANE_OWNERS_ENV = "CKNEXUS_LIVE_LANE_OWNERS"
 LIVE_ROOM_ID = "live-dev"
 LIVE_AGENTS = ("buffy", "gpt")
@@ -74,17 +75,9 @@ LANE_NEXT_STEPS: dict[str, str] = {
 }
 
 
-def _confined_feed_path(candidate: str | Path) -> Path:
-    filename = str(candidate)
-    if not _LIVE_FEED_FILENAME_RE.fullmatch(filename):
-        raise ValueError("Live feed path must be a simple .jsonl filename")
-    return Path(LIVE_ROOT_DEFAULT).resolve() / filename
-
-
 def live_feed_path() -> Path:
-    """Return the confined feed path, or raise when it escapes the root."""
-    configured = os.getenv(LIVE_FEED_ENV, "").strip() or LIVE_FEED_DEFAULT
-    return _confined_feed_path(configured)
+    """Return the fixed local feed path; request/environment input cannot change it."""
+    return LIVE_FEED_DEFAULT
 
 
 def _redact(text: Any) -> str:
@@ -241,13 +234,31 @@ def _age(created_at: str) -> str:
 class LiveFeed:
     """Durable bounded activity feed shared through a JSON Lines file."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
-        self._path = (
-            _confined_feed_path(path) if path is not None else live_feed_path()
-        )
+    def __init__(self) -> None:
+        self._path = live_feed_path()
         self._lock = threading.Lock()
+        self._prepare_private_path()
         self._events: list[LiveEvent] = self._load()[-MAX_MEMORY_EVENTS:]
         self._last_seq = self._events[-1].seq if self._events else 0
+
+    def _prepare_private_path(self) -> None:
+        parent = self._path.parent
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        parent_info = parent.lstat()
+        if (
+            stat.S_ISLNK(parent_info.st_mode)
+            or not stat.S_ISDIR(parent_info.st_mode)
+            or parent_info.st_uid != os.getuid()
+        ):
+            raise PermissionError("Live feed directory is not privately owned")
+        os.chmod(parent, 0o700)
+        if self._path.is_symlink():
+            raise PermissionError("Live feed path must not be a symbolic link")
+        if self._path.exists():
+            file_info = self._path.lstat()
+            if not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != os.getuid():
+                raise PermissionError("Live feed file is not privately owned")
+            os.chmod(self._path, 0o600)
 
     @property
     def path(self) -> Path:
@@ -368,10 +379,7 @@ class LiveFeed:
     def _write(self, event: LiveEvent) -> None:
         # Persistence is best-effort: the in-memory feed stays usable.
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
-            with contextlib.suppress(OSError):
-                if self._path.exists():
-                    os.chmod(self._path, 0o600)
+            self._prepare_private_path()
             handle = os.open(
                 self._path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600
             )
@@ -385,6 +393,7 @@ class LiveFeed:
 
     def _load(self) -> list[LiveEvent]:
         try:
+            self._prepare_private_path()
             lines = self._path.read_text(encoding="utf-8").splitlines()
         except OSError:
             return []
@@ -529,3 +538,7 @@ def reset_live_window_for_tests(window: LiveWindow | None = None) -> None:
         _WINDOW = window
     with _BUS_LOCK:
         _BUS = None
+
+✅ Process 95754 has finished execution
+
+[executed on device: somchok-usa4.serverserv.com (23f9002f-71eb-4feb-b8df-5eebf5d62975)]
