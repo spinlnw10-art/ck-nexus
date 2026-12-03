@@ -362,6 +362,64 @@ def test_verify_rejects_expired_and_replayed_attestations(tmp_path, monkeypatch)
         )
 
 
+def test_legacy_completed_verify_without_nonce_cannot_advance(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    record = controller.status(run["run_id"])
+    for stage in STAGES[:-1]:
+        payload = evidence(stage)
+        if stage == "VERIFY":
+            payload.pop("attestation", None)
+            payload["reviewer"] = "legacy-untrusted-reviewer"
+        record["stages"][stage] = {
+            "state": "COMPLETE",
+            "recorded_at": "2026-12-03T00:00:00+00:00",
+            "evidence": {
+                "sha256": controller_module._digest(payload),
+                "subject_sha": payload["subject_sha"],
+                "result": payload["result"],
+                "payload": payload,
+            },
+        }
+    record["current_stage"] = "RELEASE"
+    with controller._connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        controller._save_with_connection(connection, record)
+    with pytest.raises(
+        EvolutionError, match="verifier_attestation_replay_record_missing"
+    ):
+        controller.advance(run["run_id"])
+
+
+def test_advance_rechecks_integrity_of_every_completed_stage(tmp_path, monkeypatch):
+    controller = make_controller(tmp_path, monkeypatch)
+    run = make_run(controller)
+    record = controller.status(run["run_id"])
+    for stage in STAGES[:-1]:
+        payload = evidence(stage)
+        if stage == "VERIFY":
+            payload["attestation"] = {"key_id": "reviewer-1", "claims": {"nonce": "n"}}
+        digest = controller_module._digest(payload)
+        if stage == "TEST":
+            payload["regression_result"] = "FAIL"
+        record["stages"][stage] = {
+            "state": "COMPLETE",
+            "recorded_at": "2026-12-03T00:00:00+00:00",
+            "evidence": {
+                "sha256": digest,
+                "subject_sha": payload["subject_sha"],
+                "result": payload["result"],
+                "payload": payload,
+            },
+        }
+    record["current_stage"] = "RELEASE"
+    with controller._connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        controller._save_with_connection(connection, record)
+    with pytest.raises(EvolutionError, match="evidence_missing_or_modified"):
+        controller.advance(run["run_id"])
+
+
 def test_create_requires_authenticated_owner_identity(tmp_path, monkeypatch):
     controller = make_controller(tmp_path, monkeypatch)
     with pytest.raises(EvolutionError, match="creator_identity_token_required"):
