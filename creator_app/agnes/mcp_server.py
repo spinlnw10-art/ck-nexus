@@ -1407,8 +1407,9 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
 
     messages: list[dict[str, Any]] = []
     stored = store.history(room_id)
-    source_messages = stored if stored else None
-    if source_messages is None:
+    if stored:
+        source_messages = stored
+    else:
         collected: list[Any] = []
         for bus in (internal_bus, external_bus):
             if bus is None:
@@ -1449,20 +1450,18 @@ def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
 
 
 
-CONFLICT_KEYWORDS = frozenset(
-    {
-        "disagree",
-        "conflict",
-        "risk",
-        "danger",
-        "unsafe",
-        "not safe",
-        "oppose",
-        "contradict",
-        "warning",
-        "error",
-        "fail",
-    }
+CONFLICT_KEYWORDS = (
+    "disagree",
+    "conflict",
+    "risk",
+    "danger",
+    "unsafe",
+    "not safe",
+    "oppose",
+    "contradict",
+    "warning",
+    "error",
+    "fail",
 )
 
 
@@ -1510,40 +1509,17 @@ def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
 @mcp.tool()
 def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
     """Summarize a room (heuristic, read-only)."""
-    from creator_app.ai_team.room_store import get_room_store
-
-    try:
-        room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
-    except (ValueError, OverflowError) as exc:
-        return _task_result_error("INVALID_INPUT", str(exc))
-
-    store = get_room_store()
-    history = store.history(room_id)
-    participants = sorted({m.sender for m in history if m.sender})
-    response_count = sum(1 for m in history if m.kind in {"response", "error"})
-    conflict_detected, signals = _auto_comm_detect_conflicts(
-        [m.content for m in history if m.kind in {"response", "error"}]
-    )
+    analysis = cknexus_auto_comm_room_analyze(room_id)
+    if not analysis.get("ok"):
+        return analysis
     summary = (
-        f"Room {room_id}: {len(history)} messages from {len(participants)} participants; "
-        f"{response_count} responses; conflict={conflict_detected}; "
-        f"consensus={not conflict_detected and response_count > 0}."
+        f"Room {analysis['room_id']}: {analysis['message_count']} messages from "
+        f"{len(analysis['participants'])} participants; "
+        f"{analysis['response_count']} responses; "
+        f"conflict={analysis['conflict_detected']}; "
+        f"consensus={analysis['consensus']}."
     )
-    return {
-        "ok": True,
-        "room_id": room_id,
-        "summary": summary,
-        "message_count": len(history),
-        "response_count": response_count,
-        "participants": participants,
-        "conflict_detected": conflict_detected,
-        "conflict_signals": signals,
-        "consensus": (not conflict_detected) and response_count > 0,
-        "production_status": "NO-GO",
-        "external_mutation_authorized": False,
-        "release_evidence": False,
-        "secret_values_exposed": False,
-    }
+    return {**analysis, "summary": summary}
 
 
 def run_server() -> None:

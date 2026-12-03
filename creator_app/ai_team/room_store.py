@@ -44,10 +44,6 @@ class SqliteRoomStore:
         self._lock = threading.Lock()
         self._init_schema()
 
-    @property
-    def path(self) -> Path:
-        return self._path
-
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._path), timeout=5.0)
         conn.row_factory = sqlite3.Row

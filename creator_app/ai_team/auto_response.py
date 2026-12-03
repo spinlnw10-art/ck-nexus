@@ -178,8 +178,7 @@ class AgentMessageBus:
         overflow = len(self._history) - self.max_history
         if overflow > 0:
             del self._history[:overflow]
-        callback = getattr(self, "_on_record", None)
-        if callable(callback):
+        if self._on_record is not None:
             with contextlib.suppress(Exception):
                 # Persistence must never break in-memory messaging.
-                callback(message)
+                self._on_record(message)
