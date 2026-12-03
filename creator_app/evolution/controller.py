@@ -134,6 +134,11 @@ class EvolutionController:
                 "CREATE TABLE IF NOT EXISTS evolution_runs "
                 "(run_id TEXT PRIMARY KEY, record_json TEXT NOT NULL)"
             )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS evolution_verifier_nonces "
+                "(nonce TEXT PRIMARY KEY, run_id TEXT NOT NULL, "
+                "verifier_id TEXT NOT NULL, consumed_at TEXT NOT NULL)"
+            )
             yield connection
             connection.commit()
         except Exception:
