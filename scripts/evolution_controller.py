@@ -36,7 +36,7 @@ def main() -> int:
                 title=args.title,
                 objective=args.objective,
                 source_sha=args.source_sha,
-                creator_token=args.creator_token
+                creator_token=args.creator_token,
             )
         elif args.command == "record":
             raw = args.evidence_json if args.evidence_json is not None else sys.stdin.read()
