@@ -22,8 +22,9 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from creator_app.council_authority.identity import IdentityError, IdentityVerifier
-from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
 from uuid import uuid4
+
+from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
 
 DB_PATH = Path(__file__).resolve().parents[2] / "evidence" / "evolution" / "evolution.sqlite3"
 
@@ -147,7 +148,30 @@ class EvolutionController:
         finally:
             connection.close()
 
-    def create(self, *, title: str, objective: str, source_sha: str) -> dict[str, Any]:
+    def create(
+        self,
+        *,
+        title: str,
+        objective: str,
+        source_sha: str,
+        creator_token: str | None = None,
+    ) -> dict[str, Any]:
+        if self.identity_verifier is None:
+            raise EvolutionError("creator_identity_authentication_unavailable")
+        if not isinstance(creator_token, str) or not creator_token:
+            raise EvolutionError("creator_identity_token_required")
+        try:
+            creator = self.identity_verifier.verify(creator_token)
+        except (IdentityError, ValueError, TypeError, KeyError):
+            raise EvolutionError("creator_identity_authentication_failed") from None
+        if (
+            creator.role not in {"owner", "admin"}
+            or not creator.agent_id
+            or not creator.service_id
+            or creator.agent_id == "unknown"
+            or creator.service_id == "unknown"
+        ):
+            raise EvolutionError("creator_identity_not_authorized")
         title = title.strip()
         objective = objective.strip()
         if not title or len(title) > 200:
