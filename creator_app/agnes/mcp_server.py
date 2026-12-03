@@ -1740,6 +1740,38 @@ def cknexus_live_window(width: int = 72, events: int = 8) -> dict[str, Any]:
     }
 
 
+@mcp.tool()
+def cknexus_production_plan(width: int = 76) -> dict[str, Any]:
+    """Show the ordered steps remaining before production (MCP-only label).
+
+    This is a read-only panel. It never runs a gate, never changes a gate
+    state, never merges and never deploys.
+    """
+    from creator_app.ai_team import production_plan
+
+    try:
+        steps = production_plan.collect()
+        rendered = production_plan.render(width=width, steps=steps)
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("PLAN_UNAVAILABLE", type(exc).__name__)
+    current = production_plan.next_step(steps)
+    return {
+        "ok": True,
+        "window": rendered,
+        "steps": [step.as_dict() for step in steps],
+        "counts": production_plan.counts(steps),
+        "next_step": current.as_dict() if current else None,
+        "note": production_plan.NOTE,
+        "production_status": "NO-GO",
+        "gate_state_changed": False,
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
 def run_server() -> None:
     """Run the loopback Streamable HTTP MCP server until interrupted."""
     mcp.run(transport="streamable-http")
