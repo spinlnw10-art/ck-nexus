@@ -23,11 +23,11 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from creator_app.council_authority.identity import IdentityError, IdentityVerifier
-from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
 from creator_app.evolution.release import (
     OwnerReleaseRegistry,
     ReleaseAuthorizationError,
 )
+from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
 
 DB_PATH = Path(__file__).resolve().parents[2] / "evidence" / "evolution" / "evolution.sqlite3"
 
@@ -349,7 +349,9 @@ class EvolutionController:
                             "owner_id": verified_release_authorization.owner_id,
                             "owner_name": verified_release_authorization.owner_name,
                             "owner_github_id": verified_release_authorization.owner_github_id,
-                            "authorization_record_id": verified_release_authorization.authorization_record_id,
+                            "authorization_record_id": (
+                                verified_release_authorization.authorization_record_id
+                            ),
                             "q10_q16_sha256": verified_release_authorization.q10_q16_sha256,
                             "owner_nonce": verified_release_authorization.nonce,
                             "owner_authorized_at": verified_release_authorization.issued_at,
