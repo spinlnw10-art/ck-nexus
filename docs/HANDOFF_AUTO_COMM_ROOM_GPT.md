@@ -53,15 +53,14 @@ Verified on the isolated working tree whose tree SHA matches the remote PR head:
 - Private storage verification: /home/ckdev/.local/share/ck-nexus mode 0700; rooms.sqlite3 mode 0600.
 - Earlier loopback-only MCP Streamable HTTP smoke test verified room and live-feed tools; temporary test server/data were stopped and removed.
 
-These are local verification results for the exact tree now on the PR. GitHub Actions and CodeQL were queued/in progress at the last check and are not yet green evidence.
+GitHub Actions on exact PR head 02b9b5512d3009defa0f94b324ee4f621398797f: test, preflight, attack-regression, universal-system, both verify jobs, and the CodeQL analysis completed successfully. CodeQL uploaded its results successfully. SonarCloud Code Analysis was cancelled, and CodeRabbit was skipped because its review allowance was exhausted. There are zero unresolved inline review threads. Do not describe SonarCloud or CodeRabbit as passing.
 
 ## Remaining work
 
-1. Monitor all required GitHub Actions and CodeQL on exact head cd9963bcc1c6d9f1ccf284005eff004f291022b8.
-2. Re-check CodeRabbit threads and SonarCloud after new-head analysis. Do not suppress checks; fix valid findings.
-3. Confirm whether any CodeQL path alerts remain on the fixed, non-caller-configurable storage paths.
-4. Update this handoff with final CI/security conclusions and evidence timestamp.
-5. Keep PR #450 Draft and unmerged until separately authorized.
+1. Investigate whether the cancelled SonarCloud analysis can be rerun through the connected project integration; do not invent a pass if it cannot.
+2. Request a fresh CodeRabbit review when the included allowance is available again; current inline review threads are all resolved.
+3. Review any new CodeQL findings if GitHub reports them; the latest CodeQL job completed successfully and uploaded results.
+4. Keep PR #450 Draft and unmerged until separately authorized.
 
 ## Credential and environment rules
 
