@@ -144,7 +144,10 @@ def main() -> int:
     )
     signer.set_defaults(func=sign)
     args = parser.parse_args()
-    return args.func(args)
+    try:
+        return args.func(args)
+    except (OSError, ValueError, TypeError):
+        parser.exit(2, "evolution_verifier: key or attestation operation failed\\n")
 
 
 if __name__ == "__main__":
