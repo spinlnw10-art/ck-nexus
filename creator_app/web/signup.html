@@ -302,6 +302,7 @@
 
     <section class="manual-panel">
       <h2>➕ Add API Key Manually</h2>
+      <input id="access-token" type="password" autocomplete="off" placeholder="CK-NEXUS Access Token (if required)" />
       <div class="form-grid">
         <select id="provSelect"><option value="">Select provider...</option></select>
         <input type="password" id="keyInput" placeholder="Paste your API key here..." autocomplete="off" />
@@ -331,7 +332,7 @@
     </section>
 
     <footer class="footer">
-      CK-NEXUS Provider Hub — Keys stay local, encrypted at rest, never sent to third parties.
+      CK-NEXUS Provider Hub — Keys are held in memory for this running session only; they are not persisted to the encrypted vault.
     </footer>
   </div>
 

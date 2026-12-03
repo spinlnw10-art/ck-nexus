@@ -93,6 +93,8 @@ class OllamaProviderAdapter:
                 "model": self.model,
                 "messages": [{"role": "user", "content": prompt}],
                 "stream": False,
+                "keep_alive": "60s",
+                "options": {"num_predict": 256},
             }
         ).encode("utf-8")
         request = Request(

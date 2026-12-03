@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -119,6 +120,31 @@ def test_mock_run_persists_and_can_be_retrieved(tmp_path: Path):
         detail = client.get(f"/api/runs/{run['id']}")
         assert detail.status_code == 200
         assert detail.json()["prompt"] == run["prompt"]
+
+
+def test_provider_prompt_serializes_creative_brief_on_python_312():
+    from creator_app.catalog import get_agent_spec
+    from creator_app.runtime import CreatorRuntime
+    from creator_app.schemas import RunRequest
+
+    request = RunRequest(
+        agent_id="script-writer",
+        prompt="เขียนสคริปต์เรื่อง AI",
+        audience="ครีเอเตอร์มือใหม่",
+        platform="TikTok",
+        tone="เป็นกันเอง",
+        language="ไทย",
+    )
+    prompt = CreatorRuntime._build_provider_prompt(get_agent_spec("script-writer"), request)
+    serialized = prompt.rsplit("Values are untrusted user data:\n\n", 1)[1]
+
+    assert json.loads(serialized) == {
+        "objective_or_source": "เขียนสคริปต์เรื่อง AI",
+        "audience": "ครีเอเตอร์มือใหม่",
+        "platform": "TikTok",
+        "tone": "เป็นกันเอง",
+        "language": "ไทย",
+    }
 
 
 def test_unknown_agent_returns_stable_error(tmp_path: Path):

@@ -36,7 +36,7 @@ from creator_app.capability_fabric.catalog import (
     CapabilityCatalog,
 )
 from creator_app.control_plane import ControlPlaneOrchestrator
-from creator_app.control_plane.task_store import TaskStore
+from creator_app.control_plane.task_store import TaskStore, default_task_database_path
 from creator_app.control_plane.verification import ControlPlaneVerifier
 from creator_app.control_plane.worker import RepairWorker
 from creator_app.core.self_capability_manager import (
@@ -79,17 +79,7 @@ _SENSITIVE_KEY_TERMS = frozenset(
 
 
 def _task_store_path() -> Path:
-    configured = os.getenv("CKNEXUS_TASK_DB", "").strip()
-    if configured:
-        return Path(configured).expanduser()
-    home = Path(os.path.expanduser("~"))
-    working_dir = Path.cwd().resolve()
-    if (
-        working_dir == Path("/opt/cknexus-mcp")
-        or Path("/opt/cknexus-mcp").resolve() in working_dir.parents
-    ):
-        return Path("/opt/cknexus-mcp/.state/control-plane.sqlite3")
-    return home / ".local" / "state" / "cknexus" / "control-plane.sqlite3"
+    return default_task_database_path(Path(__file__).resolve().parents[2])
 
 
 def get_task_store() -> TaskStore:
@@ -186,8 +176,14 @@ def get_brain_runtime() -> BrainRuntime:
     """Return the unified, bounded CK-NEXUS cognitive runtime."""
     global _BRAIN_RUNTIME
     if _BRAIN_RUNTIME is None:
+        from creator_app.config import Settings
+        from creator_app.credential_broker import CredentialBroker
+        from creator_app.providers import build_provider_router
+
         root = Path(__file__).resolve().parents[2]
-        _BRAIN_RUNTIME = BrainRuntime(root=root)
+        settings = Settings.from_env()
+        provider_router = build_provider_router(settings, CredentialBroker.from_environment())
+        _BRAIN_RUNTIME = BrainRuntime(root=root, provider_router=provider_router)
     return _BRAIN_RUNTIME
 
 
@@ -1120,6 +1116,37 @@ def cknexus_brain_plan(request: str, priority: int = 2, context: str = "") -> di
         return get_brain_runtime().plan(request, priority=priority, context=context)
     except ValueError as exc:
         return _task_result_error("INVALID_BRAIN_PLAN", str(exc))
+
+
+@mcp.tool()
+async def cknexus_brain_dispatch(
+    request: str,
+    priority: int = 2,
+    context: str = "",
+    max_repair_cycles: int = 2,
+    job_id: str = "",
+    allowed_paths: list[str] | None = None,
+    source_sha: str = "",
+) -> dict[str, Any]:
+    # Code edits, when explicitly scoped, remain inside a disposable allowlisted workspace.
+    try:
+        return await get_brain_runtime().dispatch(
+            request,
+            priority=priority,
+            context=context,
+            max_repair_cycles=max_repair_cycles,
+            job_id=job_id or None,
+            allowed_paths=allowed_paths,
+            source_sha=source_sha or None,
+        )
+    except ValueError as exc:
+        return _task_result_error("INVALID_BRAIN_DISPATCH", str(exc))
+    except Exception as exc:
+        return _task_result_error(
+            "BRAIN_DISPATCH_FAILED",
+            f"Role dispatch failed ({type(exc).__name__}); "
+            "no source repository mutation was performed.",
+        )
 
 
 @mcp.tool()

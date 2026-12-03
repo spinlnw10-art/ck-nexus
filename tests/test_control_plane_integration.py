@@ -110,3 +110,169 @@ def test_queue_adapter_rejects_unknown_node() -> None:
         assert "unknown task node" in str(exc)
     else:
         raise AssertionError("unknown node must be rejected")
+
+
+def test_dispatch_routes_failed_verification_through_bounded_repair() -> None:
+    graph = ControlPlaneOrchestrator().plan("repair and re-verify")
+    calls = {"implementation": 0, "verification": 0, "security": 0}
+
+    def implementation(_node):
+        calls["implementation"] += 1
+        return {"status": "completed", "ok": True}
+
+    def verification(_node):
+        calls["verification"] += 1
+        if calls["verification"] == 1:
+            return {"status": "failed", "error": "regression detected"}
+        return {"status": "completed", "ok": True}
+
+    def security(_node):
+        calls["security"] += 1
+        return {"status": "completed", "ok": True}
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"status": "completed"},
+                "implementation": implementation,
+                "verification": verification,
+                "security": security,
+            },
+            max_repair_cycles=2,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert calls == {"implementation": 2, "verification": 2, "security": 2}
+
+
+def test_dispatch_retries_failed_implementation_before_unblocking_checks() -> None:
+    graph = ControlPlaneOrchestrator().plan("recover failed implementation")
+    implementation_calls = 0
+
+    def implementation(_node):
+        nonlocal implementation_calls
+        implementation_calls += 1
+        if implementation_calls == 1:
+            return {"status": "failed", "error": "implementation incomplete"}
+        return {"status": "completed"}
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"status": "completed"},
+                "implementation": implementation,
+                "verification": lambda _node: {"status": "completed"},
+                "security": lambda _node: {"status": "completed"},
+            },
+            max_repair_cycles=1,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert implementation_calls == 2
+
+
+def test_dispatch_does_not_report_failed_status_as_completed() -> None:
+    graph = ControlPlaneOrchestrator().plan("do not trust transport success")
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"status": "completed"},
+                "implementation": lambda _node: {"status": "completed"},
+                "verification": lambda _node: {"status": "error", "message": "check failed"},
+                "security": lambda _node: {"status": "completed"},
+            },
+            max_repair_cycles=0,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.FAILED
+    assert result.results["task-03-verification"]["state"] == "failed"
+    assert result.results["task-03-verification"]["error"] == "check failed"
+
+
+def test_dispatch_resumes_completed_nodes_from_persisted_results() -> None:
+    graph = ControlPlaneOrchestrator().plan("resume workflow")
+    events: list[str] = []
+    checkpoints: list[dict[str, dict[str, object]]] = []
+    prior = {
+        "task-01-research": {
+            "state": "completed",
+            "result": {"summary": "already researched"},
+        }
+    }
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: events.append("research"),
+                "implementation": lambda _node: events.append("implementation") or "implemented",
+                "verification": lambda _node: events.append("verification") or "verified",
+                "security": lambda _node: events.append("security") or "reviewed",
+            },
+            initial_results=prior,
+            progress_callback=lambda results: checkpoints.append(results),
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert "research" not in events
+    assert set(events) == {"implementation", "verification", "security"}
+    assert result.results["task-01-research"]["result"]["summary"] == "already researched"
+    assert checkpoints and checkpoints[-1]["task-04-security"]["state"] == "completed"
+
+
+def test_contextual_handlers_receive_completed_upstream_results() -> None:
+    graph = ControlPlaneOrchestrator().plan("build one scoped workspace patch")
+    observed: list[str] = []
+
+    async def implement(_node, prior):
+        assert prior["task-01-research"]["state"] == "completed"
+        observed.append("implementation")
+        return {"state": "completed", "workspace_id": "candidate-1"}
+
+    async def verify(_node, prior):
+        assert prior["task-02-implementation"]["result"]["workspace_id"] == "candidate-1"
+        observed.append("verification")
+        return {"state": "completed", "verification": "PASSED"}
+
+    def security(_node, prior):
+        assert prior["task-02-implementation"]["result"]["workspace_id"] == "candidate-1"
+        observed.append("security")
+        return {"state": "completed", "security_scan": "PASSED"}
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"state": "completed", "summary": "research evidence"},
+                "implementation": lambda _node: {
+                    "state": "failed",
+                    "error": "context handler should override",
+                },
+                "verification": lambda _node: {
+                    "state": "failed",
+                    "error": "context handler should override",
+                },
+                "security": lambda _node: {
+                    "state": "failed",
+                    "error": "context handler should override",
+                },
+            },
+            contextual_handlers={
+                "implementation": implement,
+                "verification": verify,
+                "security": security,
+            },
+            max_repair_cycles=0,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert observed == ["implementation", "verification", "security"]
