@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>CK-NEXUS คำขอรอคุณกด</title>
+<style>
+:root{--bg:#eef0f3;--card:#fff;--ink:#1c2430;--mute:#667085;--edge:#d5d9e0;--ok:#16a34a;--bad:#dc2626;--wait:#2563eb;--arrow:#f59e0b;
+ box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root{--bg:#12161c;--card:#1b222b;--ink:#e8ecf1;--mute:#9aa4b2;--edge:#2f3742;--ok:#22c55e;--bad:#f87171;--wait:#60a5fa;--arrow:#fbbf24}}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,"Noto Sans Thai","Sarabun",sans-serif;font-size:clamp(14px,1.5vw + 10px,16px);line-height:1.5}header,main{max-width:760px;margin:0 auto;padding:12px 16px}h1{font-size:clamp(18px,3vw,22px);margin:0}.mute{color:var(--mute);font-size:.88em}.banner{margin:8px 0;padding:8px 12px;border-radius:10px;border:1.5px solid var(--k);color:var(--k);font-weight:600}.card{background:var(--card);border:1px solid var(--edge);border-left:6px solid var(--k,var(--wait));border-radius:12px;padding:12px;margin:12px 0}.card.go{--k:var(--ok)}.card.no{--k:var(--bad)}.t{font-weight:600}.g{margin:6px 0;font-size:.92em}.g div{display:flex;gap:6px;align-items:flex-start;margin:2px 0}.g .y{color:var(--ok)}.g .n{color:var(--bad);font-weight:600}.ar{width:22px;height:26px;flex:none;color:var(--arrow);animation:bob 1s ease-in-out infinite}@keyframes bob{0%,100%{transform:translateX(0)}50%{transform:translateX(7px)}}@media (prefers-reduced-motion:reduce){.ar{animation:none}}pre{background:var(--bg);padding:8px;border-radius:8px;white-space:pre-wrap;word-break:break-word;font-size:.82em;margin:6px 0}button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:8px 12px;cursor:pointer}.hold{position:relative;overflow:hidden;width:100%;margin-top:8px;padding:14px;font-weight:600;font-size:1.05em;background:var(--ok);border-color:var(--ok);color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}.hold i{position:absolute;inset:0 auto 0 0;width:0;background:rgba(0,0,0,.35)}.hold.on i{width:100%;transition:width 2s linear}.hold span{position:relative}.hold:disabled{background:var(--edge);border-color:var(--edge);color:var(--mute);cursor:default}.empty{text-align:center;padding:28px 8px;color:var(--mute)}</style>
+</head>
+<body>
+<header>
+ <h1>คำขอที่รอคุณกด</h1>
+ <div class="mute" id="st">กำลังโหลด…</div>
+ <div class="banner" id="mode"></div>
+ <button id="nt">เปิดแจ้งเตือนในเครื่อง</button>
+</header>
+<main id="list"></main>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="arw" viewBox="0 0 32 36"><path d="M2 18 C12 17 20 19 30 18 M21 7 L31 18 L20 29" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></symbol></defs></svg>
+<script>
+var TK="__TOKEN__",$=function(i){return document.getElementById(i)},SEEN=null,LAST="";
+var LBL={merge:"กดค้างเพื่อ Merge PR",deploy:"กดค้างเพื่ออนุมัติ deploy production",push:"กดค้างเพื่อ push main"};
+function el(t,c){var e=document.createElement(t);if(c)e.className=c;return e}
+function post(b){return fetch("/act",{method:"POST",headers:{"Content-Type":"application/json","X-CK-Token":TK},body:JSON.stringify(b)}).then(function(r){return r.json()})}
+function ping(t){try{if(navigator.vibrate)navigator.vibrate([200,100,200])}catch(e){}try{if(window.Notification&&Notification.permission==="granted")new Notification("CK-NEXUS: มีคำขอรอคุณกด",{body:t})}catch(e){}}
+function hold(label,done){var b=el("button","hold"),t=null;b.innerHTML="<i></i><span></span>";b.children[1].textContent=label;
+ function stop(){clearTimeout(t);b.classList.remove("on")}
+ b.onpointerdown=function(e){e.preventDefault();b.classList.add("on");t=setTimeout(function(){b.classList.remove("on");done(b)},2000)};
+ b.onpointerup=b.onpointerleave=b.onpointercancel=stop;b.oncontextmenu=function(e){e.preventDefault()};return b}
+function card(it){
+ var c=el("div","card "+(it.can?"go":"no")),t=el("div","t");t.textContent=it.title;c.appendChild(t);
+ var w=el("div","mute");w.textContent=it.why;c.appendChild(w);
+ var g=el("div","g");it.gates.forEach(function(x){var r=el("div",x.ok?"y":"n");
+  if(x.ok){r.textContent="✓ "+x.m}else{r.innerHTML="<svg class='ar'><use href='#arw'/></svg>";var s=el("span");s.textContent="แก้ตรงนี้: "+x.m;r.appendChild(s)}g.appendChild(r)});c.appendChild(g);
+ if(it.detail){var p=el("pre");p.textContent=it.detail;c.appendChild(p)}
+ var out=el("div","mute");
+ if(it.can){c.appendChild(hold(LBL[it.kind]+" (กดค้าง 2 วินาที)",function(b){b.disabled=true;
+  post({key:it.key}).then(function(r){out.textContent=r.ok?(r.dry?"จำลองแล้ว (โหมดจำลอง ไม่ได้ส่งจริง)":"ส่งคำสั่งแล้ว"):"ไม่สำเร็จ: "+(r.msg||"")+(r.gates?" — เงื่อนไขเปลี่ยนไป":"");LAST=""}).catch(function(){out.textContent="เชื่อมต่อเซิร์ฟเวอร์ไม่ได้";b.disabled=false})}))}
+ else{var b=el("button","hold");b.disabled=true;b.textContent="ยังกดไม่ได้ — แก้ข้อสีแดงก่อน";c.appendChild(b)}
+ c.appendChild(out);return c}
+function render(d){
+ var ib=d.inbox||{items:[],errs:[]},m=$("mode");
+ m.style.setProperty("--k",d.dry?"var(--wait)":"var(--bad)");m.textContent=d.dry?"โหมดจำลอง: กดแล้วไม่ส่งจริง":"โหมดส่งจริง: กดแล้วแก้ GitHub จริง";
+ $("st").textContent="repo "+d.repo+" · ตรวจการแจ้งเตือนเมื่อ "+(ib.time||"-")+" · อัปเดตเอง"+(ib.errs&&ib.errs.length?" · มีส่วนที่ดึงไม่ได้: "+ib.errs.join(" | "):"");
+ var keys=ib.items.map(function(x){return x.key}),sig=JSON.stringify(ib.items);
+ if(SEEN){var nw=ib.items.filter(function(x){return !SEEN[x.key]});if(nw.length)ping(nw[0].title)}
+ SEEN={};keys.forEach(function(k){SEEN[k]=1});
+ document.title=(ib.items.length?"("+ib.items.length+") ":"")+"CK-NEXUS คำขอรอคุณกด";
+ if(sig===LAST||document.querySelector(".hold.on"))return;LAST=sig;
+ var L=$("list");L.innerHTML="";
+ if(!ib.items.length){var e=el("div","empty");e.textContent="ไม่มีคำขอที่รอคุณ หน้านี้จะแสดงปุ่มขึ้นเองเมื่อมีการแจ้งเตือนหรือ deploy ที่รออนุมัติ";L.appendChild(e)}
+ ib.items.forEach(function(it){L.appendChild(card(it))})}
+function load(){fetch("/data.json").then(function(r){return r.json()}).then(render).catch(function(){$("st").textContent="เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ — เปิดผ่าน http://127.0.0.1:8080/inbox และตรวจว่า ck_server.py ยังรันอยู่"})}
+$("nt").onclick=function(){try{Notification.requestPermission().then(function(p){$("nt").textContent=p==="granted"?"แจ้งเตือนเปิดแล้ว":"เบราว์เซอร์ไม่อนุญาต"})}catch(e){$("nt").textContent="เบราว์เซอร์นี้ไม่รองรับ"}};
+load();setInterval(load,15000);
+</script>
+</body>
+</html>

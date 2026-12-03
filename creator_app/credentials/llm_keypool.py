@@ -26,6 +26,11 @@ class LlmKeySpec:
     base_url: str
     model: str
     free: bool = False
+    # Cost classification for hosted routes. Only an explicitly verified free
+    # tier ("verified_free") or a loopback endpoint is eligible for unattended
+    # use; "unknown"/"billable"/"subscription_included" routes stay blocked
+    # unless separately approved. Defaults to "unknown" (fail-closed).
+    cost_class: str = "unknown"
 
     @classmethod
     def from_mapping(cls, raw: dict) -> LlmKeySpec:
@@ -33,12 +38,41 @@ class LlmKeySpec:
         missing = [key for key in required if not str(raw.get(key, "")).strip()]
         if missing:
             raise KeyPoolError(f"llm key spec missing required fields: {', '.join(missing)}")
+        base_url = str(raw["base_url"]).strip().rstrip("/")
+        # Fail-closed base URL validation: prevent credential exfiltration /
+        # SSRF via a crafted CKNEXUS_LLM_KEYS entry. Loopback may use http;
+        # every other host must be HTTPS.
+        from urllib.parse import urlparse as _urlparse
+
+        _parsed = _urlparse(base_url)
+        _host = (_parsed.hostname or "").lower()
+        if _parsed.scheme not in {"http", "https"} or not _host:
+            raise KeyPoolError("llm key spec base_url must be an http(s) URL with a host")
+        if _parsed.scheme == "http" and _host not in {"localhost", "127.0.0.1", "::1"}:
+            raise KeyPoolError("llm key spec base_url must use HTTPS for non-loopback hosts")
+        if _parsed.username is not None or _parsed.password is not None:
+            raise KeyPoolError("llm key spec base_url must not contain user info")
+        if _parsed.query or _parsed.fragment:
+            raise KeyPoolError("llm key spec base_url must not contain query or fragment")
+
+        cost_class = str(raw.get("cost_class", "unknown")).strip().lower() or "unknown"
+        _valid_cost_classes = {
+            "local",
+            "verified_free",
+            "subscription_included",
+            "billable",
+            "unknown",
+        }
+        if cost_class not in _valid_cost_classes:
+            raise KeyPoolError(f"llm key spec has invalid cost_class: {cost_class}")
+
         return cls(
             id=str(raw["id"]).strip(),
             env_var=str(raw["env_var"]).strip(),
-            base_url=str(raw["base_url"]).strip().rstrip("/"),
+            base_url=base_url,
             model=str(raw["model"]).strip(),
             free=bool(raw.get("free", False)),
+            cost_class=cost_class,
         )
 
 
@@ -262,9 +296,21 @@ class LlmKeyPool:
             api_key = os.getenv(spec.env_var, "").strip()
 
             # Free-tier labels cannot prove unlimited usage or zero billing. In
-            # unattended mode only accept loopback endpoints; all hosted routes
-            # are blocked regardless of custom CKNEXUS_LLM_KEYS metadata.
-            if not self._is_local_endpoint(spec.base_url):
+            # unattended mode, hosted routes are blocked by default. They become
+            # eligible only when ALL of the following hold:
+            #   1. CKNEXUS_PROVIDER_ALLOW_CLOUD is explicitly enabled by the
+            #      operator (default off),
+            #   2. the spec is explicitly marked free=True,
+            #   3. cost_class is "verified_free" (an audited, proven zero-cost
+            #      entitlement — not a marketing "free tier" label),
+            #   4. the host is in the trusted hosted-host allowlist (prevents
+            #      credential exfiltration to an attacker-controlled endpoint).
+            if not self._is_local_endpoint(spec.base_url) and not (
+                self._hosted_opt_in_enabled()
+                and spec.free
+                and spec.cost_class == "verified_free"
+                and self._host_is_trusted(spec.base_url)
+            ):
                 self._advance_pointer()
                 continue
 
@@ -306,6 +352,37 @@ class LlmKeyPool:
         self.free_fallback = True
         return None
 
+    # Hosts that are legitimate hosted OpenAI-compatible provider endpoints.
+    # Used to prevent credentials being sent to an arbitrary attacker host even
+    # when hosted mode is explicitly opted in. Operators can extend this set via
+    # the CKNEXUS_HOSTED_FREE_HOST_ALLOWLIST env var (comma-separated hosts).
+    _TRUSTED_HOSTED_HOSTS: frozenset[str] = frozenset(
+        {
+            "api.groq.com",
+            "api.mistral.ai",
+            "api.cerebras.ai",
+            "api.sambanova.ai",
+            "openrouter.ai",
+            "api.deepseek.com",
+            "api.together.xyz",
+            "open.bigmodel.cn",
+            "dashscope.aliyuncs.com",
+            "generativelanguage.googleapis.com",
+            "api.moonshot.cn",
+            "api.openai.com",
+            "api.anthropic.com",
+            "api.x.ai",
+            "api.fireworks.ai",
+            "api.novita.ai",
+            "api.cohere.com",
+            "api.cohere.ai",
+            "api-inference.huggingface.co",
+            "api.cloudflare.com",
+            "api.chutes.ai",
+            "ws-6qwky1k48cpsbpbq.ap-southeast-1.maas.aliyuncs.com",
+        }
+    )
+
     @staticmethod
     def _is_local_endpoint(base_url: str) -> bool:
         """Return true only for loopback endpoints suitable for local inference."""
@@ -316,6 +393,36 @@ class LlmKeyPool:
             }
         except (TypeError, ValueError):
             return False
+
+    @staticmethod
+    def _hosted_opt_in_enabled() -> bool:
+        """Hosted/free-provider calls require an explicit operator opt-in."""
+        return os.getenv("CKNEXUS_PROVIDER_ALLOW_CLOUD", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+
+    @classmethod
+    def _host_is_trusted(cls, base_url: str) -> bool:
+        """Validate a hosted base URL host against the trusted allowlist."""
+        try:
+            parsed = urlparse(base_url)
+        except (TypeError, ValueError):
+            return False
+        host = (parsed.hostname or "").lower()
+        if not host:
+            return False
+        if host in cls._TRUSTED_HOSTED_HOSTS:
+            return True
+        extra = os.getenv("CKNEXUS_HOSTED_FREE_HOST_ALLOWLIST", "").strip()
+        if extra:
+            for raw_host in extra.split(","):
+                candidate = raw_host.strip().lower()
+                if candidate and candidate == host:
+                    return True
+        return False
 
     def report_success(self, key_id: str) -> None:
         self._failures.pop(key_id, None)
