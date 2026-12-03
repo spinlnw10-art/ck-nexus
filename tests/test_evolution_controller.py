@@ -236,6 +236,7 @@ def _signed_attestation(
     nonce=None,
     issued_at=None,
     expires_at=None,
+    review_outcome="APPROVED",
 ):
     now = int(time.time())
     claims = {
@@ -246,6 +247,11 @@ def _signed_attestation(
         "candidate_sha": candidate_sha,
         "diff_sha256": diff_sha256,
         "result": "VERIFIED",
+        "review_record_id": "CKNEXUS-REVIEW-TEST-001",
+        "reviewer_name": "Independent Reviewer",
+        "reviewer_github_id": key_id,
+        "review_outcome": review_outcome,
+        "review_notes_sha256": "e" * 64,
         "issued_at": now if issued_at is None else issued_at,
         "expires_at": now + 300 if expires_at is None else expires_at,
         "nonce": nonce or uuid.uuid4().hex,
@@ -279,7 +285,13 @@ def test_pipeline_accepts_trusted_independent_signature_and_consumes_nonce(
     recorded = controller.record_evidence(
         run["run_id"], "VERIFY", _verify_payload(attestation)
     )
-    assert recorded["stages"]["VERIFY"]["evidence"]["verifier_id"] == "reviewer-1"
+    verify_evidence = recorded["stages"]["VERIFY"]["evidence"]
+    assert verify_evidence["verifier_id"] == "reviewer-1"
+    assert verify_evidence["reviewer_name"] == "Independent Reviewer"
+    assert verify_evidence["reviewer_github_id"] == "reviewer-1"
+    assert verify_evidence["review_record_id"] == "CKNEXUS-REVIEW-TEST-001"
+    assert verify_evidence["review_outcome"] == "APPROVED"
+    assert verify_evidence["review_notes_sha256"] == "e" * 64
     advanced = controller.advance(run["run_id"])
     assert advanced["status"] == "INDEPENDENTLY_VERIFIED"
     assert advanced["current_stage"] == "RELEASE"
@@ -312,6 +324,13 @@ def test_verify_rejects_creator_as_reviewer_and_wrong_candidate_or_diff(
     with pytest.raises(EvolutionError, match="independent_verifier_must_be_distinct"):
         controller.record_evidence(
             run["run_id"], "VERIFY", _verify_payload(same_actor)
+        )
+    not_approved = _signed_attestation(
+        controller, run["run_id"], review_outcome="APPROVED WITH CONDITIONS"
+    )
+    with pytest.raises(EvolutionError, match="verifier_claims_binding_mismatch"):
+        controller.record_evidence(
+            run["run_id"], "VERIFY", _verify_payload(not_approved)
         )
     wrong_diff = _signed_attestation(
         controller, run["run_id"], diff_sha256="e" * 64
