@@ -146,6 +146,10 @@ class ControlPlaneOrchestrator:
         max_repair_cycles: int = 2,
         initial_results: dict[str, dict[str, Any]] | None = None,
         progress_callback: Callable[[dict[str, dict[str, Any]]], None] | None = None,
+        contextual_handlers: dict[
+            str, Callable[[TaskNode, dict[str, dict[str, Any]]], Awaitable[Any] | Any]
+        ]
+        | None = None,
     ) -> DispatchResult:
         # Dispatch dependency waves and route failed verification back to repair.
         if (
@@ -185,14 +189,25 @@ class ControlPlaneOrchestrator:
 
                     tasks.append((node.node_id, missing_handler))
                 else:
+                    contextual_handler = (contextual_handlers or {}).get(node.role)
+                    if contextual_handler is not None:
 
-                    async def invoke(h: NodeHandler = handler, n: TaskNode = node) -> Any:
-                        value = h(n)
-                        if hasattr(value, "__await__"):
-                            return await value
-                        return value
+                        async def invoke_context(h=contextual_handler, n: TaskNode = node) -> Any:
+                            value = h(n, dict(results))
+                            if hasattr(value, "__await__"):
+                                return await value
+                            return value
 
-                    tasks.append((node.node_id, invoke))
+                        tasks.append((node.node_id, invoke_context))
+                    else:
+
+                        async def invoke(h: NodeHandler = handler, n: TaskNode = node) -> Any:
+                            value = h(n)
+                            if hasattr(value, "__await__"):
+                                return await value
+                            return value
+
+                        tasks.append((node.node_id, invoke))
 
             batch = await executor.run_batch(
                 f"control-plane-{graph.request.description[:32]}",

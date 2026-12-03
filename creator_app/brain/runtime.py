@@ -15,6 +15,7 @@ from creator_app.global_knowledge.ebook_store import EbookKnowledgeStore
 from creator_app.n8n_intelligence.learning import AgentLearningMemory
 
 from .journal import BrainJournal
+from .workspace_worker import WorkspaceCodeWorker
 
 
 class BrainRuntime:
@@ -29,6 +30,8 @@ class BrainRuntime:
         knowledge_db_path=None,
         evidence_dir=None,
         orchestrator=None,
+        provider_router=None,
+        workspace_worker=None,
     ):
         self.root = Path(root)
         self.catalog_path = self.root / "config" / "capability_catalog.json"
@@ -42,6 +45,11 @@ class BrainRuntime:
         )
         self.evidence_dir = Path(evidence_dir or self.root / "evidence" / "auto_dev")
         self.orchestrator = orchestrator or ControlPlaneOrchestrator()
+        self.workspace_worker = workspace_worker or (
+            WorkspaceCodeWorker(repository_root=self.root, provider_router=provider_router)
+            if provider_router is not None
+            else None
+        )
 
     def _catalog(self):
         return CapabilityCatalog.load(self.catalog_path)
@@ -158,6 +166,8 @@ class BrainRuntime:
         context="",
         max_repair_cycles=2,
         job_id: str | None = None,
+        allowed_paths: list[str] | tuple[str, ...] | None = None,
+        source_sha: str | None = None,
     ):
         """Run a role graph with SQLite checkpoints and explicit restart recovery."""
         if not isinstance(request, str) or not request.strip() or len(request) > 20000:
@@ -175,6 +185,20 @@ class BrainRuntime:
         ):
             raise ValueError("job_id must be a non-empty string of at most 128 characters")
 
+        if allowed_paths is not None:
+            if self.workspace_worker is None:
+                raise ValueError("workspace code worker is not configured")
+            allowed_paths = self.workspace_worker._validate_allowlist(allowed_paths)
+        else:
+            allowed_paths = []
+        if source_sha is not None and (
+            not isinstance(source_sha, str)
+            or not source_sha.strip()
+            or len(source_sha) not in {40, 64}
+        ):
+            raise ValueError("source_sha must be a full Git commit SHA")
+        if allowed_paths:
+            source_sha = self.workspace_worker._resolve_baseline(source_sha)
         store = TaskStore(self.task_db_path)
         job_id = job_id or str(uuid.uuid4())
         existing = store.get(job_id)
@@ -188,6 +212,8 @@ class BrainRuntime:
                     "priority": priority,
                     "context": context,
                     "max_repair_cycles": max_repair_cycles,
+                    "allowed_paths": allowed_paths,
+                    "source_sha": source_sha,
                 },
             )
         else:
@@ -214,6 +240,8 @@ class BrainRuntime:
                 priority = payload["priority"]
                 context = payload.get("context", "")
                 max_repair_cycles = payload["max_repair_cycles"]
+                allowed_paths = payload.get("allowed_paths") or []
+                source_sha = payload.get("source_sha")
 
         worker_id = f"brain-runtime-{uuid.uuid4().hex}"
         claimed = store.claim_next(worker_id, lease_seconds=300, job_id=job_id)
@@ -262,18 +290,55 @@ class BrainRuntime:
                     lease_token=lease_token,
                 )
 
-            result = await self.orchestrator.dispatch(
-                graph,
-                max_repair_cycles=max_repair_cycles,
-                initial_results=prior_results,
-                progress_callback=persist_progress,
-            )
+            contextual_handlers = None
+            if allowed_paths:
+
+                async def implement_node(node, prior_results):
+                    research = prior_results.get("task-01-research", {}).get("result", {})
+                    return await self.workspace_worker.implement(
+                        task=node.task,
+                        analysis=research,
+                        allowlist_paths=allowed_paths,
+                        job_id=job_id,
+                        attempt=claimed["attempts"],
+                        source_sha=source_sha,
+                    )
+
+                async def verify_node(_node, prior_results):
+                    implementation = prior_results.get("task-02-implementation", {}).get("result")
+                    return await self.workspace_worker.verify_candidate(
+                        implementation, allowed_paths
+                    )
+
+                def security_node(_node, prior_results):
+                    implementation = prior_results.get("task-02-implementation", {}).get("result")
+                    return self.workspace_worker.security_scan(implementation, allowed_paths)
+
+                contextual_handlers = {
+                    "implementation": implement_node,
+                    "verification": verify_node,
+                    "security": security_node,
+                }
+
+            dispatch_kwargs = {
+                "max_repair_cycles": max_repair_cycles,
+                "initial_results": prior_results,
+                "progress_callback": persist_progress,
+            }
+            if contextual_handlers is not None:
+                dispatch_kwargs["contextual_handlers"] = contextual_handlers
+            result = await self.orchestrator.dispatch(graph, **dispatch_kwargs)
             response = {
                 "plan": graph.as_dict(),
                 "results": result.results,
                 "execution_state": result.execution_state.value,
-                "execution_mode": "AI_ROLE_ANALYSIS",
+                "execution_mode": (
+                    "WORKSPACE_CODE_CANDIDATE" if allowed_paths else "AI_ROLE_ANALYSIS"
+                ),
                 "code_mutation_performed": False,
+                "workspace_mutation_performed": bool(allowed_paths),
+                "repository_mutation_performed": False,
+                "allowed_paths": allowed_paths,
                 "external_mutation_authorized": False,
                 "production_status": "NO-GO",
                 "release_evidence": False,

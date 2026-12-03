@@ -226,3 +226,53 @@ def test_dispatch_resumes_completed_nodes_from_persisted_results() -> None:
     assert set(events) == {"implementation", "verification", "security"}
     assert result.results["task-01-research"]["result"]["summary"] == "already researched"
     assert checkpoints and checkpoints[-1]["task-04-security"]["state"] == "completed"
+
+
+def test_contextual_handlers_receive_completed_upstream_results() -> None:
+    graph = ControlPlaneOrchestrator().plan("build one scoped workspace patch")
+    observed: list[str] = []
+
+    async def implement(_node, prior):
+        assert prior["task-01-research"]["state"] == "completed"
+        observed.append("implementation")
+        return {"state": "completed", "workspace_id": "candidate-1"}
+
+    async def verify(_node, prior):
+        assert prior["task-02-implementation"]["result"]["workspace_id"] == "candidate-1"
+        observed.append("verification")
+        return {"state": "completed", "verification": "PASSED"}
+
+    def security(_node, prior):
+        assert prior["task-02-implementation"]["result"]["workspace_id"] == "candidate-1"
+        observed.append("security")
+        return {"state": "completed", "security_scan": "PASSED"}
+
+    async def run():
+        return await ControlPlaneOrchestrator().dispatch(
+            graph,
+            handlers={
+                "research": lambda _node: {"state": "completed", "summary": "research evidence"},
+                "implementation": lambda _node: {
+                    "state": "failed",
+                    "error": "context handler should override",
+                },
+                "verification": lambda _node: {
+                    "state": "failed",
+                    "error": "context handler should override",
+                },
+                "security": lambda _node: {
+                    "state": "failed",
+                    "error": "context handler should override",
+                },
+            },
+            contextual_handlers={
+                "implementation": implement,
+                "verification": verify,
+                "security": security,
+            },
+            max_repair_cycles=0,
+        )
+
+    result = asyncio.run(run())
+    assert result.execution_state is ExecutionState.COMPLETED
+    assert observed == ["implementation", "verification", "security"]

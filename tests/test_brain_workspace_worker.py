@@ -1,0 +1,169 @@
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from creator_app.agnes.execution.sandbox import SandboxViolation
+from creator_app.brain.workspace_worker import WorkspaceCodeWorker
+from creator_app.provider_router import ProviderKind, ProviderSelection
+
+
+class FakeProviderRouter:
+    def __init__(self, output: str):
+        self.output = output
+        self.prompts: list[str] = []
+
+    async def route(self, prompt: str, *, required_capabilities=()):
+        self.prompts.append(prompt)
+        assert set(required_capabilities) == {"text", "local"}
+        return ProviderSelection("ollama", ProviderKind.LOCAL, self.output, 1, False)
+
+
+def _git_repo(tmp_path: Path) -> tuple[Path, str]:
+    root = tmp_path / "repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "demo.py").write_text("VALUE = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.email", "probe@example.invalid"], check=True
+    )
+    subprocess.run(["git", "-C", str(root), "config", "user.name", "Probe"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "src/demo.py"], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "baseline"], check=True)
+    sha = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    return root, sha
+
+
+@pytest.mark.asyncio
+async def test_local_patch_is_applied_only_inside_allowlisted_workspace(tmp_path):
+    root, baseline = _git_repo(tmp_path)
+    patch = "--- a/src/demo.py\n+++ b/src/demo.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
+    provider = FakeProviderRouter(patch)
+    worker = WorkspaceCodeWorker(
+        repository_root=root, provider_router=provider, workspace_root=tmp_path / "sandbox"
+    )
+    candidate = await worker.implement(
+        task="Change VALUE from 1 to 2",
+        analysis={"finding": "one-line constant update"},
+        allowlist_paths=["src/**"],
+        job_id="job-test",
+        attempt=1,
+        source_sha=baseline,
+    )
+    verified = await worker.verify_candidate(candidate, ["src/**"])
+    scanned = worker.security_scan(candidate, ["src/**"])
+    assert candidate["candidate_status"] == "UNVERIFIED_CANDIDATE"
+    assert candidate["changed_paths"] == ["src/demo.py"]
+    assert candidate["syntax_check"]["state"] == "PASSED"
+    assert candidate["repository_mutation_performed"] is False
+    assert (root / "src/demo.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert (Path(candidate["workspace_path"]) / "src/demo.py").read_text(
+        encoding="utf-8"
+    ) == "VALUE = 2\n"
+    assert verified["verification"] == "PASSED"
+    assert scanned["security_scan"] == "PASSED"
+    assert "one-line constant update" in provider.prompts[0]
+
+
+@pytest.mark.asyncio
+async def test_model_patch_outside_allowlist_is_rejected_and_workspace_discarded(tmp_path):
+    root, baseline = _git_repo(tmp_path)
+    patch = "--- a/README.md\n+++ b/README.md\n@@ -0,0 +1 @@\n+unauthorized\n"
+    worker = WorkspaceCodeWorker(
+        repository_root=root,
+        provider_router=FakeProviderRouter(patch),
+        workspace_root=tmp_path / "sandbox",
+    )
+    with pytest.raises(SandboxViolation, match="patch_path_not_allowlisted"):
+        await worker.implement(
+            task="Touch README",
+            analysis={},
+            allowlist_paths=["src/**"],
+            job_id="job-denied",
+            attempt=1,
+            source_sha=baseline,
+        )
+    assert (root / "src/demo.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert not list((tmp_path / "sandbox" / "workspaces").glob("brain-*"))
+
+
+def test_allowlist_rejects_root_wildcards_and_internal_workspace_paths():
+    with pytest.raises(ValueError, match="too broad or unsafe"):
+        WorkspaceCodeWorker._validate_allowlist(["**/*.py"])
+    with pytest.raises(ValueError, match="specific repository directory"):
+        WorkspaceCodeWorker._validate_allowlist(["*.py"])
+    with pytest.raises(ValueError, match="internal .agnes"):
+        WorkspaceCodeWorker._validate_allowlist([".agnes/**"])
+
+
+@pytest.mark.asyncio
+async def test_source_context_with_secret_pattern_is_not_sent_to_local_model(tmp_path):
+    root, _ = _git_repo(tmp_path)
+    (root / "src/demo.py").write_text(
+        "TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz123456'\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(root), "add", "src/demo.py"], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "secret probe"], check=True)
+    baseline = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    provider = FakeProviderRouter(
+        "--- a/src/demo.py\n+++ b/src/demo.py\n@@ -1 +1 @@\n-TOKEN = 'x'\n+TOKEN = 'y'\n"
+    )
+    worker = WorkspaceCodeWorker(
+        repository_root=root, provider_router=provider, workspace_root=tmp_path / "sandbox"
+    )
+    with pytest.raises(SandboxViolation, match="secret_pattern_in_source_context"):
+        await worker.implement(
+            task="change token",
+            analysis={},
+            allowlist_paths=["src/**"],
+            job_id="secret-job",
+            attempt=1,
+            source_sha=baseline,
+        )
+    assert provider.prompts == []
+
+
+@pytest.mark.asyncio
+async def test_compile_check_rejects_future_import_moved_below_generated_code(tmp_path):
+    root = tmp_path / "future-repo"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "future_demo.py").write_text(
+        "from __future__ import annotations\nVALUE = 1\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "config", "user.email", "probe@example.invalid"], check=True
+    )
+    subprocess.run(["git", "-C", str(root), "config", "user.name", "Probe"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "src/future_demo.py"], check=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "baseline"], check=True)
+    baseline = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+    ).strip()
+    patch = (
+        "--- a/src/future_demo.py\n"
+        "+++ b/src/future_demo.py\n"
+        "@@ -1,2 +1,3 @@\n"
+        "+WORKSPACE_CANARY = isolated\n"
+        " from __future__ import annotations\n"
+        " VALUE = 1\n"
+    )
+    worker = WorkspaceCodeWorker(
+        repository_root=root,
+        provider_router=FakeProviderRouter(patch),
+        workspace_root=tmp_path / "sandbox",
+    )
+    with pytest.raises(SandboxViolation, match="workspace_syntax_check_failed"):
+        await worker.implement(
+            task="insert a constant before imports",
+            analysis={},
+            allowlist_paths=["src/**"],
+            job_id="future-import-job",
+            attempt=1,
+            source_sha=baseline,
+        )
+    assert not list((tmp_path / "sandbox" / "workspaces").glob("brain-*"))

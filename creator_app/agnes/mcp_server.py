@@ -176,8 +176,14 @@ def get_brain_runtime() -> BrainRuntime:
     """Return the unified, bounded CK-NEXUS cognitive runtime."""
     global _BRAIN_RUNTIME
     if _BRAIN_RUNTIME is None:
+        from creator_app.config import Settings
+        from creator_app.credential_broker import CredentialBroker
+        from creator_app.providers import build_provider_router
+
         root = Path(__file__).resolve().parents[2]
-        _BRAIN_RUNTIME = BrainRuntime(root=root)
+        settings = Settings.from_env()
+        provider_router = build_provider_router(settings, CredentialBroker.from_environment())
+        _BRAIN_RUNTIME = BrainRuntime(root=root, provider_router=provider_router)
     return _BRAIN_RUNTIME
 
 
@@ -1119,8 +1125,10 @@ async def cknexus_brain_dispatch(
     context: str = "",
     max_repair_cycles: int = 2,
     job_id: str = "",
+    allowed_paths: list[str] | None = None,
+    source_sha: str = "",
 ) -> dict[str, Any]:
-    # Execute the bounded AI role graph; repository files remain read-only.
+    # Code edits, when explicitly scoped, remain inside a disposable allowlisted workspace.
     try:
         return await get_brain_runtime().dispatch(
             request,
@@ -1128,13 +1136,16 @@ async def cknexus_brain_dispatch(
             context=context,
             max_repair_cycles=max_repair_cycles,
             job_id=job_id or None,
+            allowed_paths=allowed_paths,
+            source_sha=source_sha or None,
         )
     except ValueError as exc:
         return _task_result_error("INVALID_BRAIN_DISPATCH", str(exc))
     except Exception as exc:
         return _task_result_error(
             "BRAIN_DISPATCH_FAILED",
-            f"Role dispatch failed ({type(exc).__name__}); no repository mutation was performed.",
+            f"Role dispatch failed ({type(exc).__name__}); "
+            "no source repository mutation was performed.",
         )
 
 

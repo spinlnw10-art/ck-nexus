@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -305,3 +306,109 @@ async def test_brain_dispatch_resumes_from_completed_checkpoint_after_expired_le
     assert recovered["execution_state"] == "COMPLETED"
     assert resuming_orchestrator.initial_results["research"]["result"]["note"] == "saved"
     assert recovered["results"]["implementation"]["result"]["note"] == "resumed"
+
+
+@pytest.mark.asyncio
+async def test_brain_dispatch_routes_implementation_through_scoped_workspace_worker(tmp_path):
+    class FakeWorkspaceWorker:
+        @staticmethod
+        def _validate_allowlist(paths):
+            if not paths:
+                raise ValueError("allowlist required")
+            return tuple(paths)
+
+        @staticmethod
+        def _resolve_baseline(source_sha):
+            return source_sha or "a" * 40
+
+        async def implement(self, **kwargs):
+            assert kwargs["allowlist_paths"] == ("src/**",)
+            assert kwargs["analysis"]["summary"] == "research result"
+            return {
+                "state": "completed",
+                "candidate_status": "UNVERIFIED_CANDIDATE",
+                "workspace_id": "candidate-1",
+                "repository_mutation_performed": False,
+            }
+
+        async def verify_candidate(self, implementation, allowlist_paths):
+            assert implementation["workspace_id"] == "candidate-1"
+            return {"state": "completed", "verification": "PASSED"}
+
+        def security_scan(self, implementation, allowlist_paths):
+            assert implementation["workspace_id"] == "candidate-1"
+            return {"state": "completed", "security_scan": "PASSED"}
+
+    class FakeGraph:
+        nodes = [
+            SimpleNamespace(node_id="task-01-research", role="research", task="research"),
+            SimpleNamespace(
+                node_id="task-02-implementation", role="implementation", task="implement"
+            ),
+            SimpleNamespace(node_id="task-03-verification", role="verification", task="verify"),
+            SimpleNamespace(node_id="task-04-security", role="security", task="security"),
+        ]
+
+        def as_dict(self):
+            return {"nodes": [{"node_id": node.node_id, "role": node.role} for node in self.nodes]}
+
+    class FakeOrchestrator:
+        def plan(self, request, *, priority, context):
+            return FakeGraph()
+
+        async def dispatch(
+            self,
+            graph,
+            *,
+            max_repair_cycles,
+            initial_results=None,
+            progress_callback=None,
+            contextual_handlers=None,
+        ):
+            results = {
+                "task-01-research": {
+                    "state": "completed",
+                    "result": {"summary": "research result"},
+                }
+            }
+            nodes = {node.role: node for node in graph.nodes}
+            implementation = await contextual_handlers["implementation"](
+                nodes["implementation"], results
+            )
+            results["task-02-implementation"] = {
+                "state": "completed",
+                "result": implementation,
+            }
+            verification = await contextual_handlers["verification"](nodes["verification"], results)
+            results["task-03-verification"] = {
+                "state": "completed",
+                "result": verification,
+            }
+            security = contextual_handlers["security"](nodes["security"], results)
+            results["task-04-security"] = {"state": "completed", "result": security}
+            if progress_callback:
+                progress_callback(results)
+            return SimpleNamespace(
+                execution_state=SimpleNamespace(value="COMPLETED"),
+                results=results,
+            )
+
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        orchestrator=FakeOrchestrator(),
+        workspace_worker=FakeWorkspaceWorker(),
+    )
+    result = await brain.dispatch(
+        "implement a scoped change",
+        allowed_paths=["src/**"],
+        job_id="workspace-worker-job",
+        max_repair_cycles=0,
+    )
+    assert result["execution_state"] == "COMPLETED"
+    assert result["execution_mode"] == "WORKSPACE_CODE_CANDIDATE"
+    assert result["workspace_mutation_performed"] is True
+    assert result["repository_mutation_performed"] is False
+    assert result["external_mutation_authorized"] is False
+    assert result["results"]["task-03-verification"]["result"]["verification"] == "PASSED"
