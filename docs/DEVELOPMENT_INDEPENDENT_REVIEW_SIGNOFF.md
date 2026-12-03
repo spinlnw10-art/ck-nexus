@@ -105,12 +105,15 @@ Evidence must be current and tied to the exact candidate SHA. A green test resul
 | Field | Value |
 |---|---|
 | Release authorized by (owner) | ________________________________________ |
+| Owner GitHub ID / allow-listed key ID | ________________________________________ |
+| Authorization record ID | CKNEXUS-RELEASE-________________ |
 | Authorization date (UTC) | ____________________________ |
 | Exact release tag / commit SHA | ________________________________________ |
-| Q10–Q16 evidence reference | ________________________________________ |
+| Q10–Q16 evidence reference / digest | ________________________________________ |
+| Owner Ed25519 attestation reference | ________________________________________ |
 | Release decision | NOT AUTHORIZED / AUTHORIZED |
 
-I authorize release of only the exact release subject recorded above, after all required release evidence is current and accepted. This does not grant blanket permission for future commits, automatic merge, automatic deployment, or unrelated production changes.
+I authorize release of only the exact release subject recorded above, after all required release evidence is current and accepted. The owner must sign a separate Ed25519 authorization bound to the run ID, exact release subject SHA, and canonical Q10–Q16 evidence digest using an allow-listed owner key. A checkbox, typed name, or owner_approval boolean is not sufficient. The owner public key must be provisioned through the protected CKNEXUS_EVOLUTION_OWNER_KEYS_JSON configuration. This does not grant blanket permission for future commits, automatic merge, automatic deployment, or unrelated production changes.
 
 **Owner signature / approval record:** ________________________________________
 
@@ -122,7 +125,7 @@ I authorize release of only the exact release subject recorded above, after all 
 | Developer declaration | GitHub commit/PR attribution is evidence; the current controller does not cryptographically sign this human declaration |
 | Independent reviewer | Ed25519 allow-listed reviewer key; reviewer identity must differ from authenticated run creator; one-time nonce and expiry are enforced |
 | Evidence | Stage evidence is SHA-bound and revalidated before later transitions; PR checks must succeed on the exact candidate SHA |
-| Release authorization | Separate RELEASE stage requires explicit owner approval and current Q10–Q16 PASS evidence |
+| Release authorization | Separate RELEASE stage requires an allow-listed Ed25519 owner attestation bound to the exact release subject and current Q10–Q16 PASS evidence |
 
 **Current project boundary (last verified PR status):** PR #449 is Draft and unmerged. Signed VERIFY code is implemented and locally tested, but live creator identity configuration and the independent reviewer's public-key registration are still required. No independent reviewer attestation has been recorded for this candidate. Provider execution, MCP Gateway & Registry activation, and complete end-to-end runtime remain unproven or inactive. This template does not authorize merge, deployment, or production mutation.
 
