@@ -119,35 +119,40 @@ PrLookup = Callable[[str], "dict[str, object] | None"]
 
 
 def _load_json(path: Path) -> dict[str, object] | None:
+    """Read a JSON evidence file without following a symlink outside its folder."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        parent = path.parent.resolve()
+        resolved = path.resolve()
+        resolved.relative_to(parent)
+        data = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, RuntimeError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 
 
 def _confined_evidence_dir(value: object) -> Path:
-    """Confine an environment-provided evidence path to this repository."""
+    """Resolve an evidence path and keep it inside the repository."""
+    root = REPO_ROOT.resolve()
     candidate = Path(str(value or "evidence"))
     if not candidate.is_absolute():
-        candidate = REPO_ROOT / candidate
+        candidate = root / candidate
     try:
-        candidate.resolve().relative_to(REPO_ROOT)
-    except (OSError, ValueError):
-        return REPO_ROOT / "evidence"
-    return candidate
+        resolved = candidate.resolve()
+        resolved.relative_to(root)
+        return resolved
+    except (OSError, RuntimeError, ValueError):
+        fallback = (root / "evidence").resolve()
+        try:
+            fallback.relative_to(root)
+        except (OSError, RuntimeError, ValueError):
+            return root
+        return fallback
 
 
 def _evidence_root(explicit: object) -> Path:
-    """Resolve the evidence dir; only the caller's explicit path is unbounded.
-
-    ``evidence_dir`` is a trusted in-process argument (tests and local tools),
-    so it may point outside the repository. The environment value is treated as
-    untrusted input and is confined by :func:`_confined_evidence_dir`.
-    """
-    if explicit is not None:
-        return Path(str(explicit))
-    return _confined_evidence_dir(os.getenv("CKNEXUS_EVIDENCE_DIR"))
+    """Resolve explicit and environment-provided paths inside the repository."""
+    value = explicit if explicit is not None else os.getenv("CKNEXUS_EVIDENCE_DIR")
+    return _confined_evidence_dir(value)
 
 
 def _git_head() -> str | None:

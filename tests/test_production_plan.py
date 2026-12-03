@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from unittest.mock import patch
 
 from creator_app.ai_team import production_plan
 
@@ -25,13 +26,15 @@ def write_evidence(directory: Path, gate: str, **fields: object) -> None:
 
 
 def collect(directory: Path, pr: dict[str, object] | None = None, **kwargs: object):
-    return production_plan.collect(
-        evidence_dir=directory,
-        head_sha=kwargs.pop("head_sha", HEAD),
-        subject=kwargs.pop("subject", SUBJECT),
-        pr_lookup=lambda branch: pr,
-        **kwargs,
-    )
+    # Treat the temporary directory as the isolated repository root for tests.
+    with patch.object(production_plan, "REPO_ROOT", directory.resolve()):
+        return production_plan.collect(
+            evidence_dir=directory,
+            head_sha=kwargs.pop("head_sha", HEAD),
+            subject=kwargs.pop("subject", SUBJECT),
+            pr_lookup=lambda branch: pr,
+            **kwargs,
+        )
 
 
 def test_missing_evidence_and_pr_never_report_done(tmp_path):
@@ -161,3 +164,37 @@ def test_subject_for_rejects_invalid_sha():
     assert production_plan.subject_for(None) is None
     assert production_plan.subject_for("not-a-sha") is None
     assert production_plan.subject_for("f" * 40) is None
+
+
+
+def test_evidence_directory_rejects_parent_traversal(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    monkeypatch.setattr(production_plan, "REPO_ROOT", root)
+
+    resolved = production_plan._confined_evidence_dir("../outside")
+
+    assert resolved == (root / "evidence").resolve()
+
+
+def test_evidence_directory_rejects_symlink_escape(tmp_path, monkeypatch):
+    root = tmp_path / "repo"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "escape").symlink_to(outside, target_is_directory=True)
+    monkeypatch.setattr(production_plan, "REPO_ROOT", root)
+
+    resolved = production_plan._confined_evidence_dir("escape")
+
+    assert resolved == (root / "evidence").resolve()
+
+
+def test_evidence_file_rejects_symlink_escape(tmp_path):
+    safe_dir = tmp_path / "evidence"
+    safe_dir.mkdir()
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"result": "PASS"}', encoding="utf-8")
+    (safe_dir / "Q10.json").symlink_to(outside)
+
+    assert production_plan._load_json(safe_dir / "Q10.json") is None
