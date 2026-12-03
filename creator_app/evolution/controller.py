@@ -277,6 +277,16 @@ class EvolutionController:
                 raise EvolutionError("current_stage_requires_evidence")
             self._verify_evidence_integrity(entry["evidence"])
             self._validate_stage_result(stage, entry["evidence"].get("result"))
+            if stage == "VERIFY":
+                payload = entry["evidence"]["payload"]
+                nonce = payload["attestation"]["claims"]["nonce"]
+                verifier_id = payload["attestation"]["key_id"]
+                nonce_row = connection.execute(
+                    "SELECT run_id, verifier_id FROM evolution_verifier_nonces WHERE nonce = ?",
+                    (nonce,),
+                ).fetchone()
+                if nonce_row != (run_id, verifier_id):
+                    raise EvolutionError("verifier_attestation_replay_record_missing")
             entry["state"] = "COMPLETE"
             index = STAGES.index(stage)
             if index == len(STAGES) - 1:
