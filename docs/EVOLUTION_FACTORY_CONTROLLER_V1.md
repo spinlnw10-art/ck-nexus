@@ -69,7 +69,7 @@ python scripts/evolution_controller.py status --run-id EVO_RUN_ID
 - TEST requires every recorded command exit code to be zero and regression_result=PASS.
 - SECURITY requires secret, dependency, and static-analysis results to be PASS.
 - A draft GitHub candidate may be opened only after TEST and SECURITY have passed.
-- PULL_REQUEST requires all three controller-configured required checks to report success, with each check record explicitly bound to the exact candidate head SHA; missing, failed, malformed, or mismatched checks are rejected.
+- PULL_REQUEST requires all four currently configured checks to report success on the exact candidate head SHA: `test`, `preflight`, `attack-regression`, and `Block deleted files`. The last check is required by the active default-branch ruleset `24928564` (Copilot review for default branch). Missing, failed, malformed, or mismatched checks are rejected. The controller uses a reviewed configuration snapshot; re-check the live ruleset before changing this list or promoting a release.
 - VERIFY accepts only Ed25519 attestations signed by a public key in CKNEXUS_EVOLUTION_VERIFIER_KEYS_JSON. The private key stays on the independent reviewer's machine and is never configured on the CK-NEXUS host.
 - The signature binds issuer, reviewer ID, run ID, VERIFY stage, candidate SHA, exact PR diff SHA-256, VERIFIED result, issue/expiry times, and a random one-time nonce. Attestations expire within 15 minutes; nonce reuse is rejected transactionally.
 - The reviewer key ID must differ from both the authenticated creator agent ID and service ID. A reviewer name or unsigned JSON cannot unlock VERIFY.
