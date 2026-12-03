@@ -29,6 +29,7 @@ _MAX_CONTEXT_FILE_BYTES = 8192
 _MAX_CONTEXT_BYTES = 32768
 _MAX_PATCH_BYTES = 96000
 _MAX_TOUCHED_FILES = 8
+_MAX_PATCH_REPAIR_ATTEMPTS = 1
 
 
 class WorkspaceCodeWorker:
@@ -84,32 +85,47 @@ class WorkspaceCodeWorker:
         try:
             source_context = self._source_context(workspace.path, allowed)
             prompt = self._build_prompt(task, analysis, allowed, source_context)
-            selection = await self.provider_router.route(
-                prompt, required_capabilities=("text", "local")
-            )
-            if selection.kind is not ProviderKind.LOCAL:
-                raise RuntimeError("workspace code generation requires a local provider")
-            patch = self._normalize_patch(selection.output)
-            if len(patch.encode()) > _MAX_PATCH_BYTES:
-                raise SandboxViolation("patch_exceeds_size_limit")
-            touched = PatchGuard.validate(patch, allowed)
-            if len(touched) > _MAX_TOUCHED_FILES:
-                raise SandboxViolation("patch_touches_too_many_files")
-            agnes_dir = workspace.path / ".agnes"
-            agnes_dir.mkdir(parents=True, exist_ok=True)
-            patch_file = agnes_dir / f"brain-{hashlib.sha256(patch.encode()).hexdigest()[:16]}.diff"
-            patch_file.write_text(patch, encoding="utf-8")
-            sandbox_patch = f"/workspace/.agnes/{patch_file.name}"
-            check = await self.runner.run(
-                workspace=workspace.path,
-                execution_id=workspace_id + "-check",
-                command=["git", "apply", "--check", sandbox_patch],
-                timeout_seconds=30,
-            )
-            if check.timed_out or check.returncode != 0:
+            selection = None
+            patch = ""
+            sandbox_patch = ""
+            for repair_attempt in range(_MAX_PATCH_REPAIR_ATTEMPTS + 1):
+                selection = await self.provider_router.route(
+                    prompt, required_capabilities=("text", "local")
+                )
+                if selection.kind is not ProviderKind.LOCAL:
+                    raise RuntimeError("workspace code generation requires a local provider")
+                patch = self._normalize_patch(selection.output)
+                if len(patch.encode()) > _MAX_PATCH_BYTES:
+                    raise SandboxViolation("patch_exceeds_size_limit")
+                touched = PatchGuard.validate(patch, allowed)
+                if len(touched) > _MAX_TOUCHED_FILES:
+                    raise SandboxViolation("patch_touches_too_many_files")
+                agnes_dir = workspace.path / ".agnes"
+                agnes_dir.mkdir(parents=True, exist_ok=True)
+                patch_file = agnes_dir / (
+                    f"brain-{hashlib.sha256(patch.encode()).hexdigest()[:16]}.diff"
+                )
+                patch_file.write_text(patch, encoding="utf-8")
+                sandbox_patch = f"/workspace/.agnes/{patch_file.name}"
+                check = await self.runner.run(
+                    workspace=workspace.path,
+                    execution_id=f"{workspace_id}-check-{repair_attempt}",
+                    command=["git", "apply", "--check", sandbox_patch],
+                    timeout_seconds=30,
+                )
+                if not check.timed_out and check.returncode == 0:
+                    break
                 detail = " ".join((check.stderr or "").split())[:240]
-                raise SandboxViolation(
-                    f"patch_check_failed:exit={check.returncode}:timeout={check.timed_out}:{detail}"
+                if repair_attempt >= _MAX_PATCH_REPAIR_ATTEMPTS:
+                    raise SandboxViolation(
+                        f"patch_check_failed:exit={check.returncode}:timeout={check.timed_out}:{detail}"
+                    )
+                patch_file.unlink(missing_ok=True)
+                prompt += (
+                    "\n\nPATCH REPAIR REQUIRED: Your previous unified diff was rejected "
+                    "because it could not be applied to the supplied baseline. Return one "
+                    "corrected unified diff only. Use exact source paths and exact context; "
+                    "do not add explanations, code fences, or diff metadata."
                 )
             applied = await self.runner.run(
                 workspace=workspace.path,
@@ -350,7 +366,49 @@ class WorkspaceCodeWorker:
             value = value[start:]
         if not value:
             raise ValueError("local model returned no patch")
-        return value + ("" if value.endswith("\n") else "\n")
+
+        lines = value.splitlines()
+        for index, line in enumerate(lines):
+            header = re.match(r"^(---|\+\+\+)\s+(\S+)(.*)$", line)
+            if header is None:
+                continue
+            marker, path, suffix = header.groups()
+            if path != "/dev/null" and not path.startswith(("a/", "b/")):
+                path = ("a/" if marker == "---" else "b/") + path
+            lines[index] = f"{marker} {path}{suffix}"
+
+        hunk = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$")
+        index = 0
+        while index < len(lines):
+            match = hunk.match(lines[index])
+            if match is None:
+                index += 1
+                continue
+            old_start, new_start, suffix = match.groups()
+            old_count = new_count = 0
+            cursor = index + 1
+            while cursor < len(lines):
+                current = lines[cursor]
+                if current.startswith("@@ ") or (
+                    current.startswith("--- ")
+                    and cursor + 1 < len(lines)
+                    and lines[cursor + 1].startswith("+++ ")
+                ):
+                    break
+                if current.startswith("\\ No newline at end of file"):
+                    cursor += 1
+                    continue
+                if not current or current[0] not in " +-":
+                    break
+                if current[0] in " -":
+                    old_count += 1
+                if current[0] in " +":
+                    new_count += 1
+                cursor += 1
+            lines[index] = f"@@ -{old_start},{old_count} +{new_start},{new_count} @@{suffix}"
+            index = cursor
+        normalized = "\n".join(lines).strip()
+        return normalized + ("" if normalized.endswith("\n") else "\n")
 
     async def _syntax_check(
         self, workspace: Path, changed: list[str], execution_id: str

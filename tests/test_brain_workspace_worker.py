@@ -67,14 +67,15 @@ def _worker(root, provider, workspace_root):
 
 
 class FakeProviderRouter:
-    def __init__(self, output: str):
-        self.output = output
+    def __init__(self, output: str | list[str]):
+        self.outputs = [output] if isinstance(output, str) else list(output)
         self.prompts: list[str] = []
 
     async def route(self, prompt: str, *, required_capabilities=()):
         self.prompts.append(prompt)
         assert set(required_capabilities) == {"text", "local"}
-        return ProviderSelection("ollama", ProviderKind.LOCAL, self.output, 1, False)
+        output = self.outputs[min(len(self.prompts) - 1, len(self.outputs) - 1)]
+        return ProviderSelection("ollama", ProviderKind.LOCAL, output, 1, False)
 
 
 def _git_repo(tmp_path: Path) -> tuple[Path, str]:
@@ -119,6 +120,47 @@ async def test_local_patch_is_applied_only_inside_allowlisted_workspace(tmp_path
     assert verified["verification"] == "PASSED"
     assert scanned["security_scan"] == "PASSED"
     assert "one-line constant update" in provider.prompts[0]
+
+
+def test_normalize_patch_repairs_bare_paths_and_hunk_counts():
+    fence = chr(96) * 3
+    output = (
+        fence + "diff\n"
+        "diff --git src/demo.py src/demo.py\n"
+        "index 1234567..89abcdef 100644\n"
+        "--- src/demo.py\n"
+        "+++ src/demo.py\n"
+        "@@ -1,3 +1,3 @@\n"
+        "-VALUE = 1\n"
+        "+VALUE = 2\n" + fence + "\n"
+    )
+    normalized = WorkspaceCodeWorker._normalize_patch(output)
+    assert "--- a/src/demo.py\n" in normalized
+    assert "+++ b/src/demo.py\n" in normalized
+    assert "@@ -1,1 +1,1 @@" in normalized
+
+
+@pytest.mark.asyncio
+async def test_invalid_unified_diff_gets_one_bounded_format_repair(tmp_path):
+    root, baseline = _git_repo(tmp_path)
+    malformed = "--- a/src/missing.py\\n+++ b/src/missing.py\\n@@ -1 +1 @@\\n-OLD = 1\\n+NEW = 2\\n"
+    valid = "--- a/src/demo.py\n+++ b/src/demo.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n"
+    provider = FakeProviderRouter([malformed, valid])
+    worker = _worker(root, provider, tmp_path / "sandbox")
+    candidate = await worker.implement(
+        task="Change VALUE from 1 to 2",
+        analysis={},
+        allowlist_paths=["src/**"],
+        job_id="bounded-patch-repair",
+        attempt=1,
+        source_sha=baseline,
+    )
+    assert len(provider.prompts) == 2
+    assert "PATCH REPAIR REQUIRED" in provider.prompts[1]
+    assert candidate["changed_paths"] == ["src/demo.py"]
+    assert (Path(candidate["workspace_path"]) / "src/demo.py").read_text(
+        encoding="utf-8"
+    ) == "VALUE = 2\n"
 
 
 @pytest.mark.asyncio
