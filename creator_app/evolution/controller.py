@@ -24,6 +24,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from creator_app.council_authority.identity import IdentityError, IdentityVerifier
 from creator_app.evolution.verifier import IndependentVerifierRegistry, VerifierAttestationError
+from creator_app.evolution.release import (
+    OwnerReleaseRegistry,
+    ReleaseAuthorizationError,
+)
 
 DB_PATH = Path(__file__).resolve().parents[2] / "evidence" / "evolution" / "evolution.sqlite3"
 
@@ -52,7 +56,7 @@ REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     "GITHUB_CANDIDATE": ("pr_url", "head_sha", "candidate_branch", "base_branch", "draft"),
     "PULL_REQUEST": ("head_sha", "required_checks", "diff_sha256"),
     "VERIFY": ("diff_sha256", "attestation", "result"),
-    "RELEASE": ("release_subject_sha", "owner_approval", "q10_q16"),
+    "RELEASE": ("release_subject_sha", "owner_attestation", "q10_q16"),
 }
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -87,6 +91,7 @@ class EvolutionController:
         *,
         identity_verifier: IdentityVerifier | None = None,
         verifier_registry: IndependentVerifierRegistry | None = None,
+        owner_release_registry: OwnerReleaseRegistry | None = None,
     ) -> None:
         self.db_path = DB_PATH
         if identity_verifier is None:
@@ -125,6 +130,31 @@ class EvolutionController:
                 except (ValueError, TypeError, json.JSONDecodeError):
                     raise EvolutionError("independent_verifier_configuration_invalid") from None
         self.verifier_registry = verifier_registry or IndependentVerifierRegistry()
+        if owner_release_registry is None:
+            raw_owner_keys = os.environ.get("CKNEXUS_EVOLUTION_OWNER_KEYS_JSON", "")
+            if raw_owner_keys:
+                try:
+                    encoded_owner_keys = json.loads(raw_owner_keys)
+                    if not isinstance(encoded_owner_keys, dict):
+                        raise ValueError("registry must be an object")
+                    owner_public_keys = {}
+                    for key_id, encoded in encoded_owner_keys.items():
+                        if not isinstance(key_id, str) or not isinstance(encoded, str):
+                            raise ValueError("registry entry invalid")
+                        raw_key = base64.urlsafe_b64decode(
+                            encoded + "=" * (-len(encoded) % 4)
+                        )
+                        if (
+                            base64.urlsafe_b64encode(raw_key).rstrip(b"=").decode("ascii")
+                            != encoded
+                            or len(raw_key) != 32
+                        ):
+                            raise ValueError("public key encoding invalid")
+                        owner_public_keys[key_id] = Ed25519PublicKey.from_public_bytes(raw_key)
+                    owner_release_registry = OwnerReleaseRegistry(owner_public_keys)
+                except (ValueError, TypeError, json.JSONDecodeError):
+                    raise EvolutionError("owner_release_configuration_invalid") from None
+        self.owner_release_registry = owner_release_registry or OwnerReleaseRegistry()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -140,6 +170,11 @@ class EvolutionController:
                 "CREATE TABLE IF NOT EXISTS evolution_verifier_nonces "
                 "(nonce TEXT PRIMARY KEY, run_id TEXT NOT NULL, "
                 "verifier_id TEXT NOT NULL, consumed_at TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS evolution_release_nonces "
+                "(nonce TEXT PRIMARY KEY, run_id TEXT NOT NULL, "
+                "owner_id TEXT NOT NULL, consumed_at TEXT NOT NULL)"
             )
             yield connection
             connection.commit()
@@ -250,6 +285,7 @@ class EvolutionController:
 
             self._validate_stage_payload(stage, payload)
             verified_attestation = None
+            verified_release_authorization = None
             if stage == "VERIFY":
                 verified_attestation = self._verify_verifier_attestation(
                     run_id, record, payload
@@ -267,6 +303,23 @@ class EvolutionController:
                     )
                 except sqlite3.IntegrityError:
                     raise EvolutionError("verifier_attestation_replayed") from None
+            if stage == "RELEASE":
+                verified_release_authorization = self._verify_owner_release_authorization(
+                    run_id, record, payload
+                )
+                try:
+                    connection.execute(
+                        "INSERT INTO evolution_release_nonces "
+                        "(nonce, run_id, owner_id, consumed_at) VALUES (?, ?, ?, ?)",
+                        (
+                            verified_release_authorization.nonce,
+                            run_id,
+                            verified_release_authorization.owner_id,
+                            _now(),
+                        ),
+                    )
+                except sqlite3.IntegrityError:
+                    raise EvolutionError("owner_release_authorization_replayed") from None
             record["stages"][stage] = {
                 "state": "EVIDENCE_RECORDED",
                 "recorded_at": _now(),
@@ -289,6 +342,19 @@ class EvolutionController:
                             "review_outcome": "APPROVED",
                         }
                         if verified_attestation is not None
+                        else {}
+                    ),
+                    **(
+                        {
+                            "owner_id": verified_release_authorization.owner_id,
+                            "owner_name": verified_release_authorization.owner_name,
+                            "owner_github_id": verified_release_authorization.owner_github_id,
+                            "authorization_record_id": verified_release_authorization.authorization_record_id,
+                            "q10_q16_sha256": verified_release_authorization.q10_q16_sha256,
+                            "owner_nonce": verified_release_authorization.nonce,
+                            "owner_authorized_at": verified_release_authorization.issued_at,
+                        }
+                        if verified_release_authorization is not None
                         else {}
                     ),
                 },
@@ -327,6 +393,10 @@ class EvolutionController:
             self._validate_stage_result(stage, entry["evidence"].get("result"))
             if stage == "VERIFY":
                 self._verify_consumed_verifier_nonce(
+                    connection, run_id, entry["evidence"]
+                )
+            if stage == "RELEASE":
+                self._verify_consumed_owner_release_nonce(
                     connection, run_id, entry["evidence"]
                 )
             entry["state"] = "COMPLETE"
@@ -410,8 +480,6 @@ class EvolutionController:
             if not isinstance(payload.get("attestation"), dict):
                 raise EvolutionError("verifier_attestation_required")
         if stage == "RELEASE":
-            if payload.get("owner_approval") is not True:
-                raise EvolutionError("explicit_owner_release_approval_required")
             gates = payload.get("q10_q16")
             expected = {f"Q{i}": "PASS" for i in range(10, 17)}
             if not isinstance(gates, dict) or any(
@@ -420,6 +488,44 @@ class EvolutionController:
                 raise EvolutionError("current_q10_q16_release_evidence_required")
             if payload.get("release_subject_sha") != payload.get("subject_sha"):
                 raise EvolutionError("release_subject_sha_mismatch")
+            if not isinstance(payload.get("owner_attestation"), dict):
+                raise EvolutionError("owner_release_attestation_required")
+
+    @staticmethod
+    def _verify_consumed_owner_release_nonce(
+        connection: sqlite3.Connection, run_id: str, evidence: dict[str, Any]
+    ) -> None:
+        payload = evidence.get("payload")
+        attestation = payload.get("owner_attestation") if isinstance(payload, dict) else None
+        claims = attestation.get("claims") if isinstance(attestation, dict) else None
+        nonce = claims.get("nonce") if isinstance(claims, dict) else None
+        owner_id = attestation.get("key_id") if isinstance(attestation, dict) else None
+        if not isinstance(nonce, str) or not isinstance(owner_id, str):
+            raise EvolutionError("owner_release_authorization_replay_record_missing")
+        nonce_row = connection.execute(
+            "SELECT run_id, owner_id FROM evolution_release_nonces WHERE nonce = ?",
+            (nonce,),
+        ).fetchone()
+        if nonce_row != (run_id, owner_id):
+            raise EvolutionError("owner_release_authorization_replay_record_missing")
+
+    def _verify_owner_release_authorization(
+        self, run_id: str, record: dict[str, Any], payload: dict[str, Any]
+    ):
+        if (
+            payload.get("subject_sha") != record.get("candidate_sha")
+            or payload.get("release_subject_sha") != record.get("candidate_sha")
+        ):
+            raise EvolutionError("release_subject_sha_mismatch")
+        try:
+            return self.owner_release_registry.verify(
+                payload.get("owner_attestation"),
+                run_id=run_id,
+                release_subject_sha=record["candidate_sha"],
+                q10_q16=payload.get("q10_q16"),
+            )
+        except ReleaseAuthorizationError as exc:
+            raise EvolutionError(str(exc)) from None
 
     @staticmethod
     def _verify_consumed_verifier_nonce(
