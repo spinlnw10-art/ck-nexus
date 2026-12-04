@@ -105,56 +105,88 @@ def mcp_initialize(url: str) -> tuple[str | None, str | None]:
     return sid, None
 
 
-def mcp_call_tool(url: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Call a tool on a free hosted MCP server. Returns a safe result dict."""
-    if not url or not tool:
-        return {"ok": False, "error_code": "INVALID_INPUT", "message": "url and tool are required"}
-    sid, init_err = mcp_initialize(url)
-    if init_err:
-        return {"ok": False, "error_code": "MCP_INIT_FAILED", "message": init_err, "secret_values_exposed": False}
+_MAX_RETRIES = 2
+_RETRY_DELAY = 1.0
 
-    sid2, body, status = _post(
-        url,
-        {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
-        session_id=sid,
-    )
-    if status and status >= 400:
-        return {"ok": False, "error_code": "MCP_HTTP_ERROR", "message": f"HTTP {status}", "secret_values_exposed": False}
-    if not isinstance(body, dict):
-        return {"ok": False, "error_code": "INVALID_RESPONSE", "message": "non-JSON response", "secret_values_exposed": False}
-    if "error" in body and isinstance(body.get("error"), dict):
+
+def _retry(fn, *args, **kwargs):
+    """Retry a function up to _MAX_RETRIES times on transient failures."""
+    import time
+    last_exc = None
+    for attempt in range(_MAX_RETRIES + 1):
+        try:
+            result = fn(*args, **kwargs)
+            # Retry if result indicates a transient failure
+            if isinstance(result, dict) and not result.get("ok"):
+                err_code = result.get("error_code", "")
+                if err_code in ("MCP_INIT_FAILED", "MCP_HTTP_ERROR", "GATEWAY_UNAVAILABLE"):
+                    if attempt < _MAX_RETRIES:
+                        time.sleep(_RETRY_DELAY * (attempt + 1))
+                        continue
+            return result
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if attempt < _MAX_RETRIES:
+                time.sleep(_RETRY_DELAY * (attempt + 1))
+                continue
+    if last_exc is not None:
+        return {"ok": False, "error_code": "RETRY_EXHAUSTED", "message": str(last_exc), "secret_values_exposed": False}
+    return {"ok": False, "error_code": "RETRY_EXHAUSTED", "message": "max retries exceeded", "secret_values_exposed": False}
+
+
+def mcp_call_tool(url: str, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Call a tool on a free hosted MCP server. Returns a safe result dict.
+
+    Includes retry logic for transient failures (network errors, timeouts).
+    """
+    if not url or not tool:
+        return {"ok": False, "error_code": "INVALID_INPUT", "message": "url and tool are required", "secret_values_exposed": False}
+
+    def _do_call():
+        sid, init_err = mcp_initialize(url)
+        if init_err:
+            return {"ok": False, "error_code": "MCP_INIT_FAILED", "message": init_err, "secret_values_exposed": False}
+
+        sid2, body, status = _post(
+            url,
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}},
+            session_id=sid,
+        )
+        if status and status >= 400:
+            return {"ok": False, "error_code": "MCP_HTTP_ERROR", "message": f"HTTP {status}", "secret_values_exposed": False}
+        if not isinstance(body, dict):
+            return {"ok": False, "error_code": "INVALID_RESPONSE", "message": "non-JSON response", "secret_values_exposed": False}
+        if "error" in body and isinstance(body.get("error"), dict):
+            return {
+                "ok": False,
+                "error_code": "MCP_ERROR",
+                "message": str(body["error"].get("message", "tool call failed")),
+                "secret_values_exposed": False,
+            }
+        result = body.get("result")
+        text_parts: list[str] = []
+        is_error = False
+        if isinstance(result, dict):
+            is_error = bool(result.get("isError"))
+            content = result.get("content")
+            if isinstance(content, list):
+                for item in content:
+                    if isinstance(item, dict) and isinstance(item.get("text"), str):
+                        text_parts.append(item["text"])
+        combined = "\n".join(p for p in text_parts if p.strip()).strip()
+        if is_error:
+            return {"ok": False, "error_code": "TOOL_ERROR", "message": combined or "tool reported an error", "secret_values_exposed": False}
+        if not combined:
+            combined = json.dumps(result, ensure_ascii=False)[:4000] if result is not None else ""
         return {
-            "ok": False,
-            "error_code": "MCP_ERROR",
-            "message": str(body["error"].get("message", "tool call failed")),
+            "ok": True,
+            "tool": tool,
+            "server": url,
+            "result": combined,
             "secret_values_exposed": False,
         }
-    result = body.get("result")
-    # MCP tool result: {content:[{type,text}], isError:bool}
-    text_parts: list[str] = []
-    is_error = False
-    if isinstance(result, dict):
-        is_error = bool(result.get("isError"))
-        content = result.get("content")
-        if isinstance(content, list):
-            for item in content:
-                if isinstance(item, dict) and isinstance(item.get("text"), str):
-                    text_parts.append(item["text"])
-    combined = "\n".join(p for p in text_parts if p.strip()).strip()
-    if is_error:
-        return {"ok": False, "error_code": "TOOL_ERROR", "message": combined or "tool reported an error", "secret_values_exposed": False}
-    if not combined:
-        # Fall back to raw result for non-text tools.
-        combined = json.dumps(result, ensure_ascii=False)[:4000] if result is not None else ""
-    return {
-        "ok": True,
-        "tool": tool,
-        "server": url,
-        "result": combined,
-        "secret_values_exposed": False,
-    }
 
-
+    return _retry(_do_call)
 # ---------------------------------------------------------------------------
 # Convenience wrappers for the three keyless servers.
 # ---------------------------------------------------------------------------

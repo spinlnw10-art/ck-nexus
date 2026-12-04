@@ -85,26 +85,12 @@ cat > "$CONFIG" <<EOF
 EOF
 echo "Wrote global config: $CONFIG"
 
-# Project-level config (in the repo directory)
-PROJECT_CONFIG="$REPO_DIR/.opencode/opencode.json"
-mkdir -p "$REPO_DIR/.opencode"
-cat > "$PROJECT_CONFIG" <<EOF
-{
-  "\$schema": "opencode.ai/config.json",
-  "mcp": {
-    "servers": {
-      "cknexus": {
-        "type": "remote",
-        "url": "$MCP_URL",
-        "oauth": false,
-        "protocol": "auto",
-        "disabled": false
-      }
-    }
-  }
-}
-EOF
-echo "Wrote project config: $PROJECT_CONFIG"
+# NOTE: We do NOT write .opencode/opencode.json to the repo.
+# The user said "ไม่แก้ไขหรือเขียนทับไฟล์เดิม" (don't modify original files).
+# If you want to add project-level config, do it manually:
+#   mkdir -p $REPO_DIR/.opencode
+#   # then write config manually
+echo "SKIPPED: Not writing .opencode/opencode.json to repo (respecting 'don't modify original files')"
 
 echo "=== 3b. CONFIG VALIDATION: parse global config and report contents ==="
 # This step parses the config file and reports exactly what's in it,
@@ -228,7 +214,7 @@ HOME="$TEST_HOME" opencode mcp list 2>&1 || true
 echo "=== 9. Diagnostics ==="
 echo "OpenCode version: $(opencode --version 2>&1)"
 echo "Config (global): $CONFIG"
-echo "Config (project): $PROJECT_CONFIG"
+echo "Config (project): SKIPPED (not written to repo)"
 echo "MCP URL: $MCP_URL"
 echo "MCP Protocol: $MCP_PROTOCOL"
 echo "Session ID: ${SESSION_ID:-<none>}"
@@ -236,6 +222,9 @@ echo "HOME: $HOME"
 echo "CWD: $(pwd)"
 echo ""
 echo "=== Known issues ==="
+echo "NOTE: MCP_TOKEN is used for HTTP tests only, NOT written to OpenCode config."
+echo "OpenCode handles auth separately via its own config."
+echo ""
 echo "1. cknexus_cache_stats and cknexus_research are Python-only tools"
 echo "   (not in Node MCP server's 25 tools). Deploy Python MCP server to VPS"
 echo "   or add equivalent tools to Node MCP server."

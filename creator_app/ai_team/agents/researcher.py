@@ -85,41 +85,54 @@ class ResearcherAgent(Agent):
                     confidence=0.9,
                 )
 
+        # Determine if the request requires real search (MCP-dependent)
+        requires_search = any(kw in desc for kw in ("search", "find", "discover"))
+
         # Fallback: canned templates (clearly marked as no real search)
         if any(kw in desc for kw in ("search", "find", "discover")):
-            output_lines.append("🔍 กำลังค้นหาข้อมูล... (ไม่ได้ค้นหาจริง — ไม่มี free MCP tools)")
+            output_lines.append("🔍 ค้นหาไม่สำเร็จ — MCP tools ไม่พร้อมใช้งาน")
             output_lines.append(self._search_info(request))
-            artifacts.append("research:search")
+            artifacts.append("research:search_failed")
 
         if any(kw in desc for kw in ("compare", "versus", "vs", "alternative")):
-            output_lines.append("⚖️ กำลังเปรียบเทียบ... (template)")
+            output_lines.append("⚖️ เปรียบเทียบ (template — ไม่ได้ค้นหาจริง)")
             output_lines.append(self._compare_options(request))
             artifacts.append("research:comparison")
 
         if any(kw in desc for kw in ("tool", "library", "framework", "package")):
-            output_lines.append("🛠️ กำลังค้นหาเครื่องมือ... (template)")
+            output_lines.append("🛠️ ค้นหาเครื่องมือ (template — ไม่ได้ค้นหาจริง)")
             output_lines.append(self._find_tools(request))
             artifacts.append("research:tools")
 
         if any(kw in desc for kw in ("best practice", "pattern", "standard")):
-            output_lines.append("📚 กำลังค้นหา Best Practices... (template)")
+            output_lines.append("📚 Best Practices (template — ไม่ได้ค้นหาจริง)")
             output_lines.append(self._find_best_practices(request))
             artifacts.append("research:best_practices")
 
         if not output_lines:
-            output_lines.append("🔍 กำลังวิจัยทั่วไป... (template)")
+            output_lines.append("🔍 วิจัยทั่วไป (template — ไม่ได้ค้นหาจริง)")
             output_lines.append(self._general_research(request))
             artifacts.append("research:general")
+
+        # Status reflects reality: if search was required but MCP failed → FAILED
+        if requires_search:
+            result_status = TaskStatus.FAILED
+            result_confidence = 0.0
+            output_lines.insert(0, "❌ สถานะ: FAILED (MCP tools ไม่พร้อมใช้งาน — ไม่สามารถค้นหาจริงได้)")
+        else:
+            result_status = TaskStatus.COMPLETED
+            result_confidence = 0.3
+            output_lines.insert(0, "⚠️ สถานะ: COMPLETED (template only — ไม่ได้ค้นหาจริง)")
 
         return TaskResult(
             task_id=generate_id("research"),
             agent_name=self.name,
             agent_role=self.role.value,
-            status=TaskStatus.COMPLETED,
+            status=result_status,
             output="\n".join(output_lines),
             artifacts=tuple(artifacts),
             duration_seconds=time.time() - start,
-            confidence=0.5,
+            confidence=result_confidence,
         )
 
     def _search_info(self, request: TeamRequest) -> str:

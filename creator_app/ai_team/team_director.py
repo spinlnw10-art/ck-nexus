@@ -52,6 +52,7 @@ class TeamDirector:
         self,
         knowledge_path: str | None = None,
         development_status_path: str | None = None,
+        provider_router: Any = None,
     ) -> None:
         self.director = DirectorAgent()
         self.agents: dict[str, Agent] = {
@@ -63,6 +64,7 @@ class TeamDirector:
             "connector": ConnectorAgent(),
         }
         self.knowledge = SharedKnowledge(persistence_path=knowledge_path)
+        self.provider_router = provider_router
         self.message_bus = AgentMessageBus(max_hops=4, max_history=500)
         for agent_name, agent in self.agents.items():
             self._register_auto_responder(agent_name, agent)
@@ -110,53 +112,166 @@ class TeamDirector:
         if plan is None:
             plan = TeamPlan(request_id=request.request_id)
 
-        # ทำงานตามแผน
+        # ทำงานตามแผน — จัดการงานที่ล้มเหลวและงานที่ติดเงื่อนไข
         step_results: list[TaskResult] = []
         completed_steps: set[str] = set()
         failed_steps: int = 0
+        blocked_steps: int = 0
+        skipped_steps: int = 0
 
-        for step in plan.steps:
-            deps_met = all(d in completed_steps for d in step.depends_on)
-            if not deps_met:
-                continue
+        # Run steps in dependency order, but parallelize independent steps
+        remaining_steps = list(plan.steps)
+        while remaining_steps:
+            # Find steps whose dependencies are all met (or have no deps)
+            ready_steps = []
+            still_pending = []
+            for step in remaining_steps:
+                deps_met = all(d in completed_steps for d in step.depends_on)
+                if deps_met:
+                    ready_steps.append(step)
+                else:
+                    # Check if any dep failed/blocked → this step is blocked
+                    dep_failed = any(
+                        d not in completed_steps and any(
+                            sr.task_id == d or (hasattr(sr, 'step_id') and sr.step_id == d)
+                            for sr in step_results
+                        )
+                        for d in step.depends_on
+                    )
+                    if dep_failed:
+                        blocked_steps += 1
+                        step_results.append(TaskResult(
+                            task_id=generate_id("blocked"),
+                            agent_name=step.agent_name,
+                            agent_role=step.agent_role,
+                            status=TaskStatus.BLOCKED,
+                            output=f"ข้าม: dependency ล้มเหลว ({step.depends_on})",
+                            artifacts=(),
+                            duration_seconds=0.0,
+                            confidence=0.0,
+                        ))
+                    else:
+                        still_pending.append(step)
 
-            agent = self.agents.get(step.agent_role)
-            if agent is None:
-                continue
+            if not ready_steps and not still_pending:
+                # All remaining are blocked
+                break
 
-            agent_context = {
-                "request": request,
-                "plan": plan,
-                "completed_steps": completed_steps,
-                "step_results": step_results,
-                "knowledge_context": knowledge_context,
-            }
+            if not ready_steps:
+                # Circular dependency or all blocked
+                for step in still_pending:
+                    blocked_steps += 1
+                    step_results.append(TaskResult(
+                        task_id=generate_id("blocked"),
+                        agent_name=step.agent_name,
+                        agent_role=step.agent_role,
+                        status=TaskStatus.BLOCKED,
+                        output=f"ข้าม: dependency ไม่เคยเสร็จ ({step.depends_on})",
+                        artifacts=(),
+                        duration_seconds=0.0,
+                        confidence=0.0,
+                    ))
+                break
 
-            result = agent.process(request, context=agent_context)
-            agent.record_result(result)
-            step_results.append(result)
-            completed_steps.add(step.step_id)
+            # Execute ready steps (parallel where possible via sequential for safety)
+            for step in ready_steps:
+                agent = self.agents.get(step.agent_role)
+                if agent is None:
+                    skipped_steps += 1
+                    step_results.append(TaskResult(
+                        task_id=generate_id("skipped"),
+                        agent_name=step.agent_name,
+                        agent_role=step.agent_role,
+                        status=TaskStatus.BLOCKED,
+                        output=f"ข้าม: ไม่พบ agent สำหรับ role '{step.agent_role}'",
+                        artifacts=(),
+                        duration_seconds=0.0,
+                        confidence=0.0,
+                    ))
+                    completed_steps.add(step.step_id)
+                    continue
 
-            if result.status == TaskStatus.COMPLETED:
-                self.knowledge.add(
-                    topic=description[:100],
-                    agent_name=agent.name,
-                    content=result.output,
-                    keywords=tuple(description.lower().split()[:5]),
-                    confidence=result.confidence,
-                )
-            else:
-                failed_steps += 1
+                agent_context = {
+                    "request": request,
+                    "plan": plan,
+                    "completed_steps": completed_steps,
+                    "step_results": step_results,
+                    "knowledge_context": knowledge_context,
+                }
+
+                try:
+                    result = agent.process(request, context=agent_context)
+                except Exception as exc:  # noqa: BLE001
+                    result = TaskResult(
+                        task_id=generate_id("error"),
+                        agent_name=agent.name,
+                        agent_role=agent.role.value,
+                        status=TaskStatus.FAILED,
+                        output=f"ข้อผิดพลาด: {exc}",
+                        artifacts=(),
+                        duration_seconds=0.0,
+                        confidence=0.0,
+                    )
+
+                agent.record_result(result)
+                step_results.append(result)
+                completed_steps.add(step.step_id)
+
+                if result.status == TaskStatus.COMPLETED:
+                    self.knowledge.add(
+                        topic=description[:100],
+                        agent_name=agent.name,
+                        content=result.output,
+                        keywords=tuple(description.lower().split()[:5]),
+                        confidence=result.confidence,
+                    )
+                elif result.status == TaskStatus.FAILED:
+                    failed_steps += 1
+                elif result.status == TaskStatus.BLOCKED:
+                    blocked_steps += 1
+
+            remaining_steps = still_pending
 
         # Director รวมผล
         synthesis = self.director.synthesize_results(step_results, request)
 
+        # Ollama enhancement: if provider_router is available, use it to refine synthesis
+        if self.provider_router is not None:
+            try:
+                import asyncio
+
+                preferred = self.provider_router.preferred_status(required_capabilities={"text"})
+                if preferred is not None:
+                    prompt = (
+                        f"สรุปผลการทำงานของทีม:\n"
+                        f"คำขอ: {description}\n"
+                        f"ผลลัพธ์ดิบ: {synthesis.output[:2000]}\n"
+                        f"กรุณาสรุปเป็นภาษาไทย กระชับ และระบุสถานะจริง"
+                    )
+                    ollama_result = asyncio.run(
+                        self.provider_router.invoke_named(preferred.name, prompt)
+                        if hasattr(self.provider_router, "invoke_named")
+                        else self.provider_router.invoke(preferred.name, prompt)
+                    )
+                    if ollama_result:
+                        synthesis_output = ollama_result
+                    else:
+                        synthesis_output = synthesis.output
+                else:
+                    synthesis_output = synthesis.output
+            except Exception:  # noqa: BLE001
+                synthesis_output = synthesis.output
+        else:
+            synthesis_output = synthesis.output
+
         # Determine overall status based on step results (evidence-based)
-        if len(step_results) == 0:
+        total_steps = len(step_results)
+        completed_count = sum(1 for r in step_results if r.status == TaskStatus.COMPLETED)
+        if total_steps == 0:
             overall_status = TaskStatus.FAILED
-        elif failed_steps == 0:
+        elif failed_steps == 0 and blocked_steps == 0 and skipped_steps == 0:
             overall_status = TaskStatus.COMPLETED
-        elif failed_steps < len(step_results):
+        elif completed_count > 0:
             overall_status = TaskStatus.COMPLETED  # partial success
         else:
             overall_status = TaskStatus.FAILED
@@ -167,11 +282,27 @@ class TeamDirector:
         else:
             avg_conf = 0.0
 
+        # Add failure/blocked summary to output
+        summary_lines = [synthesis.output]
+        if failed_steps > 0:
+            summary_lines.append(f"\n⚠️ ล้มเหลว: {failed_steps} ขั้น")
+        if blocked_steps > 0:
+            summary_lines.append(f"⚠️ ติดเงื่อนไข: {blocked_steps} ขั้น")
+        if skipped_steps > 0:
+            summary_lines.append(f"⚠️ ข้าม: {skipped_steps} ขั้น")
+        summary_lines.append(f"✅ สำเร็จ: {completed_count}/{total_steps} ขั้น")
+
+        # Use Ollama-enhanced output if available
+        if "synthesis_output" in dir() and synthesis_output:
+            final_output = synthesis_output
+        else:
+            final_output = "\n".join(summary_lines)
+
         team_result = TeamResult(
             request_id=request.request_id,
-            final_output=synthesis.output,
+            final_output=final_output,
             status=overall_status,
-            steps_completed=len(step_results),
+            steps_completed=completed_count,
             steps_total=plan.total_steps,
             team_members_used=tuple(dict.fromkeys(r.agent_name for r in step_results)),
             duration_seconds=time.time() - start,
