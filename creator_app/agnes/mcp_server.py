@@ -1886,6 +1886,20 @@ def cknexus_cache_stats() -> dict[str, Any]:
         return {"ok": False, "error_code": "CACHE_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
 
 
+@mcp.tool()
+def cknexus_plan_run(goal: str, steps: list[dict[str, Any]] | None = None, approve_all: bool = False) -> dict[str, Any]:
+    """Run a full Plan->Act->Reflect loop. High/med risk steps need approval unless approve_all=True."""
+    try:
+        from creator_app.ai_team.plan_act_reflect import PlanActReflect
+
+        par = PlanActReflect()
+        if approve_all:
+            par.approve([s.get("id", f"s{i+1}") for i, s in enumerate(steps or [])])
+        return par.run(goal, steps)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "PLAN_RUN_FAILED", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
 def run_server() -> None:
     """Run the loopback Streamable HTTP MCP server until interrupted."""
     mcp.run(transport="streamable-http")
