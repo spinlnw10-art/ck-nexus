@@ -36,7 +36,7 @@ def build_full_provider_router(
 
     if include_free:
         qt = quota_tracker or QuotaTracker()
-        free_adapters = build_free_adapters(quota_tracker=qt)
+        free_adapters = build_free_adapters(quota_tracker=qt, allow_limited_free_tier=True)
 
         # Insert free providers BEFORE OpenAI but AFTER local providers
         insert_at = len(providers)

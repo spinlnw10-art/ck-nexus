@@ -53,7 +53,7 @@ from creator_app.observability import (
     StructuredLogger,
     correlation_id,
 )
-from creator_app.providers import build_provider_router
+from creator_app.providers_enhanced import build_full_provider_router as build_provider_router
 from creator_app.public_feedback import PublicFeedbackRequest, PublicFeedbackStore
 from creator_app.rate_limit import SlidingWindowRateLimiter
 from creator_app.runtime import CreatorRuntime, MissingCredentialError, ProviderRuntimeError
