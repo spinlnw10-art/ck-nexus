@@ -206,7 +206,7 @@ def _single_chat(url: str, prompt: str, *, max_tokens: int, model: str) -> dict[
             payload = json.loads(response.read())
     except urllib.error.HTTPError as exc:
         return {"ok": False, "error_code": "PROXY_HTTP_ERROR", "message": f"HTTP {exc.code}", "secret_values_exposed": False}
-    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+    except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error_code": "PROXY_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
     choices = payload.get("choices") if isinstance(payload, dict) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):

@@ -35,7 +35,11 @@ def _summarize(value: Any, max_chars: int) -> str:
     text = text.strip()
     if len(text) <= max_chars:
         return text
-    return text[: max_chars - 20].rstrip() + f"\n... [truncated, {len(text)} chars total]"
+    suffix = f"\n... [truncated, {len(text)} chars total]"
+    if len(suffix) >= max_chars:
+        return suffix[:max_chars]
+    body_len = max_chars - len(suffix)
+    return text[:body_len].rstrip() + suffix
 
 
 def run_isolated(

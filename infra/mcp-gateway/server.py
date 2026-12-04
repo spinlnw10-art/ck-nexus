@@ -24,8 +24,32 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
-# Make the repo's ai_team importable when running from a checkout.
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+def _find_repo_root() -> str | None:
+    """Locate the CK-NEXUS repo root (containing creator_app/ai_team)."""
+    # 1) explicit env override
+    env_root = os.getenv("CKNEXUS_REPO_ROOT", "").strip()
+    if env_root and os.path.isfile(os.path.join(env_root, "creator_app", "ai_team", "free_mcp_clients.py")):
+        return env_root
+    # 2) walk up from this file
+    here = os.path.abspath(os.path.dirname(__file__))
+    cur = here
+    for _ in range(6):
+        if os.path.isfile(os.path.join(cur, "creator_app", "ai_team", "free_mcp_clients.py")):
+            return cur
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    # 3) current working directory
+    cwd = os.getcwd()
+    if os.path.isfile(os.path.join(cwd, "creator_app", "ai_team", "free_mcp_clients.py")):
+        return cwd
+    return None
+
+
+_repo_root = _find_repo_root()
+if _repo_root:
+    sys.path.insert(0, _repo_root)
 try:
     from creator_app.ai_team.free_mcp_clients import (  # type: ignore
         context7_lookup,
@@ -37,6 +61,16 @@ try:
 except Exception:  # noqa: BLE001
     context7_lookup = deepwiki_ask = parallel_search = firecrawl_scrape = None
     SemanticCache = None
+
+if _repo_root is None or context7_lookup is None:
+    import sys as _sys
+
+    print(
+        "WARNING: could not import CK-NEXUS modules. "
+        "Set CKNEXUS_REPO_ROOT or run from the repo root. Tools will be unavailable.",
+        file=_sys.stderr,
+        flush=True,
+    )
 
 TOOLS = {
     "context7_lookup": context7_lookup,
