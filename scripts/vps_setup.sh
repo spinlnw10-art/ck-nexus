@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # VPS setup: pull latest fix/pr449-coderabbit, fix OpenCode MCP config, test MCP tool call.
 # Run on VPS as ckdev user.
-# Does NOT modify original repo files or real config.
+# SAFETY: This script does NOT modify real OpenCode config or original repo files.
+# It creates a SEPARATE test workspace and only reads from the real MCP server.
+# No "opencode mcp add/remove" commands are run on real config.
 # Addresses: protocol mismatch, session ID, Bearer token, config safety, cold-start race,
 #            parent-directory resolution (Issue #65522), --print-logs (Issue #62902).
 set -euo pipefail
@@ -132,14 +134,19 @@ echo "=== 7. Debug config ==="
 cd "$REPO_DIR"
 opencode debug config 2>&1 | head -40
 
-echo "=== 8. Try opencode mcp add (alternative) ==="
+echo "=== 8. SAFE: Test in isolated environment only (no real config changes) ==="
+# IMPORTANT: This section does NOT modify real OpenCode config.
+# It only tests in the isolated TEST_HOME environment.
 cd "$REPO_DIR"
-opencode mcp remove cknexus 2>/dev/null || true
-sleep 1
-opencode mcp add cknexus --url "$MCP_URL" 2>&1 || true
-sleep 3
-echo "--- mcp list after add ---"
-opencode mcp list 2>&1
+echo "Using TEST_HOME=$TEST_HOME (isolated, does not touch real config)"
+echo "Real config location: ~/.config/opencode/opencode.json (NOT modified)"
+echo ""
+echo "To apply to real config later, manually run:"
+echo "  cp $TEST_HOME/.config/opencode/opencode.json ~/.config/opencode/opencode.json"
+echo "  # or use: opencode mcp add cknexus --url $MCP_URL"
+echo ""
+echo "--- mcp list in isolated env ---"
+HOME="$TEST_HOME" opencode mcp list 2>&1 || true
 
 echo "=== 9. Diagnostics ==="
 echo "OpenCode version: $(opencode --version 2>&1)"
