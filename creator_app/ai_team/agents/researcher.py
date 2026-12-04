@@ -50,32 +50,64 @@ class ResearcherAgent(Agent):
         start = time.time()
         context = context or {}
 
+        # Try real research via isolated subagent (uses free MCP tools)
+        real_result = None
+        try:
+            from creator_app.ai_team.researcher_subagent import research as _research
+
+            real_result = _research(request.description, max_summary_chars=1500)
+        except Exception:  # noqa: BLE001
+            real_result = None
+
         desc = request.description.lower()
         output_lines: list[str] = []
         artifacts: list[str] = []
 
+        if real_result and real_result.get("ok"):
+            summary = real_result.get("summary", "")
+            sources = real_result.get("sources", [])
+            if summary.strip():
+                output_lines.append("🔍 ผลการค้นหาจริง (free MCP tools):")
+                output_lines.append(summary)
+                if sources:
+                    output_lines.append(f"\n📎 แหล่งข้อมูล ({len(sources)}):")
+                    for s in sources:
+                        output_lines.append(f"  - {s.get('tool', '?')}: {s.get('type', '?')}")
+                artifacts.append("research:real_search")
+                return TaskResult(
+                    task_id=generate_id("research"),
+                    agent_name=self.name,
+                    agent_role=self.role.value,
+                    status=TaskStatus.COMPLETED,
+                    output="\n".join(output_lines),
+                    artifacts=tuple(artifacts),
+                    duration_seconds=time.time() - start,
+                    confidence=0.9,
+                )
+
+        # Fallback: canned templates (clearly marked as no real search)
         if any(kw in desc for kw in ("search", "find", "discover")):
-            output_lines.append("🔍 กำลังค้นหาข้อมูล...")
+            output_lines.append("🔍 กำลังค้นหาข้อมูล... (ไม่ได้ค้นหาจริง — ไม่มี free MCP tools)")
             output_lines.append(self._search_info(request))
             artifacts.append("research:search")
 
         if any(kw in desc for kw in ("compare", "versus", "vs", "alternative")):
-            output_lines.append("⚖️ กำลังเปรียบเทียบ...")
+            output_lines.append("⚖️ กำลังเปรียบเทียบ... (template)")
             output_lines.append(self._compare_options(request))
             artifacts.append("research:comparison")
 
         if any(kw in desc for kw in ("tool", "library", "framework", "package")):
-            output_lines.append("🛠️ กำลังค้นหาเครื่องมือ...")
+            output_lines.append("🛠️ กำลังค้นหาเครื่องมือ... (template)")
             output_lines.append(self._find_tools(request))
             artifacts.append("research:tools")
 
         if any(kw in desc for kw in ("best practice", "pattern", "standard")):
-            output_lines.append("📚 กำลังค้นหา Best Practices...")
+            output_lines.append("📚 กำลังค้นหา Best Practices... (template)")
             output_lines.append(self._find_best_practices(request))
             artifacts.append("research:best_practices")
 
         if not output_lines:
-            output_lines.append("🔍 กำลังวิจัยทั่วไป...")
+            output_lines.append("🔍 กำลังวิจัยทั่วไป... (template)")
             output_lines.append(self._general_research(request))
             artifacts.append("research:general")
 
@@ -87,7 +119,7 @@ class ResearcherAgent(Agent):
             output="\n".join(output_lines),
             artifacts=tuple(artifacts),
             duration_seconds=time.time() - start,
-            confidence=0.8,
+            confidence=0.5,
         )
 
     def _search_info(self, request: TeamRequest) -> str:

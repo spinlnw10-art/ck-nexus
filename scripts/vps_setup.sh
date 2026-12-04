@@ -101,7 +101,34 @@ echo "=== 6. Verify config ==="
 echo "Config file: $CONFIG"
 cat "$CONFIG"
 
-echo "=== 7. Handle cold-start race: run mcp list multiple times ==="
+echo "=== 7. Also write project-level config as fallback ==="
+PROJECT_CONFIG="$REPO_DIR/.opencode/opencode.json"
+mkdir -p "$REPO_DIR/.opencode"
+python3 - "$PROJECT_CONFIG" "$MCP_URL" <<'PYEOF'
+import json, sys
+config_path = sys.argv[1]
+mcp_url = sys.argv[2]
+config = {
+    "$schema": "opencode.ai/config.json",
+    "mcp": {
+        "servers": {
+            "cknexus": {
+                "type": "remote",
+                "url": mcp_url,
+                "oauth": False,
+                "protocol": "auto",
+                "disabled": False,
+            }
+        }
+    }
+}
+with open(config_path, "w") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+print(f"Wrote {config_path}")
+PYEOF
+
+echo "=== 8. Handle cold-start race: run mcp list multiple times ==="
 for i in 1 2 3 4 5; do
   echo "--- attempt $i ---"
   RESULT=$(opencode mcp list 2>&1)
@@ -114,21 +141,21 @@ for i in 1 2 3 4 5; do
   sleep 3
 done
 
-echo "=== 8. Test direct HTTP: cknexus_cache_stats ==="
+echo "=== 9. Test direct HTTP: cknexus_cache_stats ==="
 curl -s -m 10 "$MCP_URL" -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cknexus_cache_stats","arguments":{}}}' \
   | python3 -c "import sys,json; d=json.load(sys.stdin); sc=d['result']['structuredContent']; print('cknexus_cache_stats:', 'OK' if sc.get('ok') else 'FAIL', sc)"
 
-echo "=== 9. Test direct HTTP: cknexus_research ==="
+echo "=== 10. Test direct HTTP: cknexus_research ==="
 curl -s -m 30 "$MCP_URL" -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cknexus_research","arguments":{"query":"test from VPS"}}}' \
   | python3 -c "import sys,json; d=json.load(sys.stdin); sc=d['result']['structuredContent']; print('cknexus_research:', 'OK' if sc.get('ok') else 'FAIL', 'truncated=' + str(sc.get('truncated')))"
 
-echo "=== 10. Test tools/list count ==="
+echo "=== 11. Test tools/list count ==="
 curl -s -m 10 "$MCP_URL" -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \

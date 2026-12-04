@@ -113,6 +113,7 @@ class TeamDirector:
         # ทำงานตามแผน
         step_results: list[TaskResult] = []
         completed_steps: set[str] = set()
+        failed_steps: int = 0
 
         for step in plan.steps:
             deps_met = all(d in completed_steps for d in step.depends_on)
@@ -144,20 +145,38 @@ class TeamDirector:
                     keywords=tuple(description.lower().split()[:5]),
                     confidence=result.confidence,
                 )
+            else:
+                failed_steps += 1
 
         # Director รวมผล
         synthesis = self.director.synthesize_results(step_results, request)
 
+        # Determine overall status based on step results (evidence-based)
+        if len(step_results) == 0:
+            overall_status = TaskStatus.FAILED
+        elif failed_steps == 0:
+            overall_status = TaskStatus.COMPLETED
+        elif failed_steps < len(step_results):
+            overall_status = TaskStatus.COMPLETED  # partial success
+        else:
+            overall_status = TaskStatus.FAILED
+
+        # Confidence reflects actual step success
+        if step_results:
+            avg_conf = sum(r.confidence for r in step_results) / len(step_results)
+        else:
+            avg_conf = 0.0
+
         team_result = TeamResult(
             request_id=request.request_id,
             final_output=synthesis.output,
-            status=TaskStatus.COMPLETED,
+            status=overall_status,
             steps_completed=len(step_results),
             steps_total=plan.total_steps,
             team_members_used=tuple(dict.fromkeys(r.agent_name for r in step_results)),
             duration_seconds=time.time() - start,
             artifacts=tuple(a for r in step_results for a in r.artifacts),
-            confidence=synthesis.confidence,
+            confidence=min(synthesis.confidence, avg_conf),
             plan=plan,
             step_results=step_results,
         )
