@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # VPS setup: pull latest fix/pr449-coderabbit, fix OpenCode MCP config, test MCP tool call.
 # Run on VPS as ckdev user. Does NOT modify original repo files.
+# Handles OpenCode cold-start race (issue #54192, #63053).
 set -euo pipefail
 
 REPO_DIR="${REPO_DIR:-/workspace/ck-nexus}"
@@ -21,36 +22,52 @@ INIT_RESP=$(curl -s -m 5 "$MCP_URL" -X POST \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"vps-setup","version":"1.0"}}}')
 echo "$INIT_RESP" | python3 -c "import sys,json; d=json.load(sys.stdin); print('MCP init:', d.get('result',{}).get('serverInfo',{}).get('name','FAIL'), d.get('result',{}).get('serverInfo',{}).get('version',''))"
 
-echo "=== 3. Find OpenCode config ==="
-CONFIG=""
-for p in "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" "$REPO_DIR/.opencode/opencode.json" "$REPO_DIR/opencode.json"; do
-  if [ -f "$p" ]; then
-    CONFIG="$p"
-    break
-  fi
-done
+echo "=== 3. Remove old config and use opencode mcp add ==="
+# Clean up any existing cknexus entry first (v1 and v2 formats)
+CONFIG="$HOME/.config/opencode/opencode.json"
+if [ -f "$CONFIG" ]; then
+  cp "$CONFIG" "${CONFIG}.bak.$(date +%s)"
+  python3 - "$CONFIG" <<'PYEOF'
+import json, sys, re
 
-if [ -z "$CONFIG" ]; then
-  echo "No OpenCode config found. Creating at ~/.config/opencode/opencode.json"
-  mkdir -p "$HOME/.config/opencode"
-  CONFIG="$HOME/.config/opencode/opencode.json"
+config_path = sys.argv[1]
+try:
+    with open(config_path) as f:
+        raw = f.read()
+    raw_clean = re.sub(r'//.*', '', raw)
+    raw_clean = re.sub(r'/\*.*?\*/', '', raw_clean, flags=re.DOTALL)
+    config = json.loads(raw_clean) if raw_clean.strip() else {}
+except (json.JSONDecodeError, FileNotFoundError):
+    config = {}
+
+# Remove cknexus from both v1 and v2 locations
+mcp = config.get("mcp", {})
+if isinstance(mcp, dict):
+    mcp.pop("cknexus", None)
+    servers = mcp.get("servers", {})
+    if isinstance(servers, dict):
+        servers.pop("cknexus", None)
+    config["mcp"] = mcp
+
+with open(config_path, "w") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+print("Cleaned old cknexus entries")
+PYEOF
 fi
 
-echo "Config file: $CONFIG"
-echo "Current content:"
-cat "$CONFIG" 2>/dev/null || echo "(empty/new)"
+echo "=== 4. Add cknexus via opencode mcp add (recommended method) ==="
+opencode mcp add cknexus --url "$MCP_URL" 2>&1 || true
+echo "Waiting for registration..."
+sleep 3
 
-# Backup original
-cp "$CONFIG" "${CONFIG}.bak.$(date +%s)" 2>/dev/null || true
-
-echo "=== 4. Fix OpenCode config (v1->v2 migration + oauth:false + protocol:auto) ==="
+echo "=== 5. Fix config: add oauth:false and protocol:auto ==="
 python3 - "$CONFIG" "$MCP_URL" <<'PYEOF'
-import json, sys, re, os
+import json, sys, re
 
 config_path = sys.argv[1]
 mcp_url = sys.argv[2]
 
-# Read existing config (handle JSONC comments)
 try:
     with open(config_path) as f:
         raw = f.read()
@@ -61,22 +78,9 @@ except (json.JSONDecodeError, FileNotFoundError):
     config = {}
 
 config.setdefault("$schema", "opencode.ai/config.json")
+config.setdefault("mcp", {}).setdefault("servers", {})
 
-# Migrate v1 format (servers directly under mcp) to v2 (mcp.servers)
-mcp_section = config.get("mcp", {})
-if "servers" not in mcp_section:
-    # v1 format: move all non-standard keys to servers
-    servers = {}
-    for k, v in list(mcp_section.items()):
-        if k not in ("servers",):
-            servers[k] = v
-            del mcp_section[k]
-    mcp_section["servers"] = servers
-    config["mcp"] = mcp_section
-
-config["mcp"].setdefault("servers", {})
-
-# Fix cknexus entry with all required fields
+# Ensure cknexus entry with all required fields
 config["mcp"]["servers"]["cknexus"] = {
     "type": "remote",
     "url": mcp_url,
@@ -90,28 +94,41 @@ with open(config_path, "w") as f:
     f.write("\n")
 
 print(f"Updated {config_path}")
-print("cknexus entry:")
 print(json.dumps(config["mcp"]["servers"]["cknexus"], indent=2))
 PYEOF
 
-echo "=== 5. Verify opencode mcp list ==="
-opencode mcp list 2>&1 || true
+echo "=== 6. Verify config ==="
+echo "Config file: $CONFIG"
+cat "$CONFIG"
 
-echo "=== 6. Test direct HTTP: cknexus_cache_stats ==="
+echo "=== 7. Handle cold-start race: run mcp list multiple times ==="
+for i in 1 2 3 4 5; do
+  echo "--- attempt $i ---"
+  RESULT=$(opencode mcp list 2>&1)
+  echo "$RESULT"
+  if echo "$RESULT" | grep -q "cknexus"; then
+    echo "SUCCESS: cknexus found!"
+    break
+  fi
+  echo "Not found yet, waiting 3s..."
+  sleep 3
+done
+
+echo "=== 8. Test direct HTTP: cknexus_cache_stats ==="
 curl -s -m 10 "$MCP_URL" -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"cknexus_cache_stats","arguments":{}}}' \
   | python3 -c "import sys,json; d=json.load(sys.stdin); sc=d['result']['structuredContent']; print('cknexus_cache_stats:', 'OK' if sc.get('ok') else 'FAIL', sc)"
 
-echo "=== 7. Test direct HTTP: cknexus_research ==="
+echo "=== 9. Test direct HTTP: cknexus_research ==="
 curl -s -m 30 "$MCP_URL" -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"cknexus_research","arguments":{"query":"test from VPS"}}}' \
   | python3 -c "import sys,json; d=json.load(sys.stdin); sc=d['result']['structuredContent']; print('cknexus_research:', 'OK' if sc.get('ok') else 'FAIL', 'truncated=' + str(sc.get('truncated')))"
 
-echo "=== 8. Test tools/list count ==="
+echo "=== 10. Test tools/list count ==="
 curl -s -m 10 "$MCP_URL" -X POST \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -119,9 +136,9 @@ curl -s -m 10 "$MCP_URL" -X POST \
   | python3 -c "import sys,json; d=json.load(sys.stdin); print('Tools:', len(d['result']['tools']))"
 
 echo "=== Done ==="
-echo "If opencode mcp list still shows nothing, try:"
-echo "  1. Check OpenCode version: opencode --version"
-echo "  2. Check config location: opencode debug config"
-echo "  3. Try project-level config: $REPO_DIR/.opencode/opencode.json"
-echo "  4. Try protocol: '2026-07-28' instead of 'auto'"
-echo "  5. Check if OpenCode needs restart: kill and restart opencode"
+echo "If opencode mcp list still shows nothing after 5 attempts:"
+echo "  1. Check: opencode debug config (look for mcp.servers.cknexus)"
+echo "  2. Try project-level config: $REPO_DIR/.opencode/opencode.json"
+echo "  3. Try protocol: '2026-07-28' instead of 'auto'"
+echo "  4. Check if OpenCode service needs restart"
+echo "  5. Try: opencode mcp remove cknexus && opencode mcp add cknexus --url $MCP_URL"
