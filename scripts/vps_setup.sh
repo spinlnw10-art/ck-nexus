@@ -106,6 +106,83 @@ cat > "$PROJECT_CONFIG" <<EOF
 EOF
 echo "Wrote project config: $PROJECT_CONFIG"
 
+echo "=== 3b. CONFIG VALIDATION: parse global config and report contents ==="
+# This step parses the config file and reports exactly what's in it,
+# so we can distinguish 'config not written' from 'config written but not loaded'.
+echo "--- Config file path ---"
+echo "  $CONFIG"
+echo "--- File exists? ---"
+if [ -f "$CONFIG" ]; then
+  echo "  YES"
+  echo "--- File size ---"
+  wc -c "$CONFIG"
+  echo "--- Parsed JSON ---"
+  python3 - "$CONFIG" <<'PYVALIDATE'
+import json, sys, os
+config_path = sys.argv[1]
+print(f"  Path: {config_path}")
+print(f"  Exists: {os.path.exists(config_path)}")
+print(f"  Size: {os.path.getsize(config_path)} bytes")
+try:
+    with open(config_path) as f:
+        raw = f.read()
+    # Strip comments (JSONC support)
+    import re
+    raw_clean = re.sub(r'//.*', '', raw)
+    raw_clean = re.sub(r'/\*.*?\*/', '', raw_clean, flags=re.DOTALL)
+    config = json.loads(raw_clean) if raw_clean.strip() else {}
+    print(f"  Valid JSON: YES")
+    print(f"  Top-level keys: {list(config.keys())}")
+    mcp = config.get("mcp", {})
+    print(f"  mcp type: {type(mcp).__name__}")
+    if isinstance(mcp, dict):
+        # Check v1 format (servers directly under mcp)
+        v1_servers = [k for k in mcp.keys() if k != "servers"]
+        if v1_servers:
+            print(f"  V1 servers (directly under mcp): {v1_servers}")
+        # Check v2 format (servers under mcp.servers)
+        v2_servers = mcp.get("servers", {})
+        if isinstance(v2_servers, dict):
+            print(f"  V2 servers (under mcp.servers): {list(v2_servers.keys())}")
+            for name, cfg in v2_servers.items():
+                print(f"    {name}: type={cfg.get('type')}, url={cfg.get('url')}, oauth={cfg.get('oauth')}, protocol={cfg.get('protocol')}, disabled={cfg.get('disabled')}")
+        if not v1_servers and not (isinstance(v2_servers, dict) and v2_servers):
+            print("  WARNING: No MCP servers found in config!")
+    else:
+        print(f"  mcp is not a dict: {type(mcp)}")
+except json.JSONDecodeError as e:
+    print(f"  Valid JSON: NO - {e}")
+except Exception as e:
+    print(f"  Error: {e}")
+PYVALIDATE
+else
+  echo "  NO - config file does not exist!"
+fi
+echo "--- Real config (for comparison) ---"
+REAL_CONFIG="$HOME/.config/opencode/opencode.json"
+if [ -f "$REAL_CONFIG" ]; then
+  echo "  Real config exists: $REAL_CONFIG"
+  python3 - "$REAL_CONFIG" <<'PYREAL'
+import json, sys, os, re
+config_path = sys.argv[1]
+print(f"  Size: {os.path.getsize(config_path)} bytes")
+try:
+    with open(config_path) as f:
+        raw = f.read()
+    raw_clean = re.sub(r'//.*', '', raw)
+    raw_clean = re.sub(r'/\*.*?\*/', '', raw_clean, flags=re.DOTALL)
+    config = json.loads(raw_clean) if raw_clean.strip() else {}
+    mcp = config.get("mcp", {})
+    v2_servers = mcp.get("servers", {}) if isinstance(mcp, dict) else {}
+    print(f"  Servers: {list(v2_servers.keys()) if isinstance(v2_servers, dict) else 'none'}")
+except Exception as e:
+    print(f"  Error: {e}")
+PYREAL
+else
+  echo "  Real config does not exist: $REAL_CONFIG"
+fi
+echo ""
+
 echo "=== 4. Run opencode mcp list from config directory ==="
 # CRITICAL: must run from directory containing opencode.json (Issue #65522)
 cd "$REPO_DIR"
