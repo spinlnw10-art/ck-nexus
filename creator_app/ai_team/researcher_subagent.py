@@ -1,9 +1,9 @@
 """Researcher subagent for Agnes.
 
 Gathers information using the free keyless MCP tools (Parallel, DeepWiki,
-Context7, Firecrawl) and returns ONLY a compact summary to the main brain.
-Heavy raw data stays inside the subagent's isolated context, cutting token
-usage ~90% (see subagent_isolation).
+Context7, Firecrawl) in a separate process and returns ONLY a compact
+summary to the main brain. Heavy raw data stays in the subprocess.
+Token reduction depends on the task; no fixed percentage is claimed.
 
 Usage:
     from creator_app.ai_team.researcher_subagent import research
@@ -16,9 +16,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from creator_app.ai_team.subagent_isolation import run_isolated
+from creator_app.ai_team.subagent_isolation import run_isolated_process
 
-_last_gather: dict[str, Any] | None = None
 
 
 def _gather(query: str) -> dict[str, Any]:
@@ -83,19 +82,16 @@ def research(query: str, *, max_summary_chars: int = 1200) -> dict[str, Any]:
     if not query:
         return {"ok": False, "error_code": "EMPTY_QUERY", "message": "query must not be empty"}
 
-    result = run_isolated(
+    result = run_isolated_process(
         task=f"research: {query}",
-        executor=lambda: _gather(query),
+        query=query,
         max_summary_chars=max_summary_chars,
     )
     if not result.get("ok"):
         return result
 
-    # Sources captured during the isolated run (sidecar).
-    try:
-        sources = (_last_gather or {}).get("sources", [])
-    except Exception:  # noqa: BLE001
-        sources = []
+    # Sources returned from the subprocess.
+    sources = result.get("sources", [])
 
     return {
         "ok": True,
