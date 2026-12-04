@@ -1887,6 +1887,17 @@ def cknexus_cache_stats() -> dict[str, Any]:
 
 
 @mcp.tool()
+def cknexus_research(query: str, max_summary_chars: int = 1200) -> dict[str, Any]:
+    """Run a research task in an isolated subagent and return a compact summary."""
+    try:
+        from creator_app.ai_team.researcher_subagent import research
+
+        return research(query, max_summary_chars=max_summary_chars)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "RESEARCH_FAILED", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
 def cknexus_plan_run(goal: str, steps: list[dict[str, Any]] | None = None, approve_all: bool = False) -> dict[str, Any]:
     """Run a full Plan->Act->Reflect loop. High/med risk steps need approval unless approve_all=True."""
     try:
