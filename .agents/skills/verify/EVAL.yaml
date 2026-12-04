@@ -1,0 +1,11 @@
+skill: verify
+version: 1
+success_criteria:
+  - output_contains: "SCORES:"
+  - output_contains: "VERDICT:"
+  - all_six_criteria_scored: true
+  - self_approval_blocked: true
+failure_modes:
+  - approved_own_work
+  - missing_evidence
+  - score_without_justification

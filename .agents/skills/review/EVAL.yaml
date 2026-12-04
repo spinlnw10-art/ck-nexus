@@ -1,0 +1,11 @@
+skill: review
+version: 1
+success_criteria:
+  - output_contains: "VERDICT:"
+  - output_contains: "FINDINGS:"
+  - every_finding_has: [severity, file, issue]
+  - self_approval_blocked: true
+failure_modes:
+  - author_approved_own_work
+  - verdict_without_findings_on_large_diff
+  - approved_on_build_only

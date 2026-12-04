@@ -1775,6 +1775,117 @@ def cknexus_production_plan(width: int = 76) -> dict[str, Any]:
     }
 
 
+@mcp.tool()
+def cknexus_ai_chat_litellm(request: str, max_tokens: int = 512) -> dict[str, Any]:
+    """Answer via the local LiteLLM proxy (free providers, auto failover).
+
+    Routes through ``CKNEXUS_LITELLM_BASE_URL`` (OpenAI-compatible). The proxy
+    aggregates Groq / OpenRouter :free / Cerebras / Gemini / Cloudflare behind
+    one model name ``ck-nexus-fast``. No provider keys are held here; the proxy
+    owns them. See ``infra/litellm/README.md``.
+    """
+    if not isinstance(request, str) or not request.strip():
+        return {"ok": False, "error_code": "EMPTY_REQUEST", "message": "request must not be empty"}
+    if not 1 <= max_tokens <= 4096:
+        return {"ok": False, "error_code": "INVALID_TOKEN_LIMIT", "message": "max_tokens must be 1..4096"}
+    try:
+        from creator_app.ai_team.litellm_proxy import chat_routed, status
+
+        result = chat_routed(request.strip(), max_tokens=max_tokens)
+        if not result.get("ok"):
+            return {**result, "provider_status": status()}
+        return result
+    except Exception as exc:  # noqa: BLE001 - fail closed, no secret leakage
+        return {
+            "ok": False,
+            "error_code": "LITELLM_UNAVAILABLE",
+            "message": f"LiteLLM integration unavailable ({type(exc).__name__}).",
+            "secret_values_exposed": False,
+        }
+
+
+@mcp.tool()
+def cknexus_litellm_status() -> dict[str, Any]:
+    """Show LiteLLM proxy configuration without exposing secrets."""
+    try:
+        from creator_app.ai_team.litellm_proxy import status
+
+        return status()
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "error_code": "LITELLM_UNAVAILABLE",
+            "message": f"LiteLLM integration unavailable ({type(exc).__name__}).",
+            "secret_values_exposed": False,
+        }
+
+
+@mcp.tool()
+def cknexus_deepwiki_ask(repo: str, question: str) -> dict[str, Any]:
+    """Ask a question about a public GitHub repo via DeepWiki (keyless MCP)."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import deepwiki_ask
+
+        return deepwiki_ask(repo, question)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_parallel_search(query: str) -> dict[str, Any]:
+    """Search the web via Parallel MCP (keyless, no account)."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import parallel_search
+
+        return parallel_search(query)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_firecrawl_scrape(url: str) -> dict[str, Any]:
+    """Scrape a URL to clean text via Firecrawl keyless MCP."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import firecrawl_scrape
+
+        return firecrawl_scrape(url)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_plan_create(goal: str, steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Create a Plan->Act->Reflect plan. Returns steps + approval_needed. Does not execute."""
+    try:
+        from creator_app.ai_team.plan_act_reflect import PlanActReflect
+
+        return PlanActReflect().plan(goal, steps)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "PLAN_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_context7_lookup(library: str, question: str) -> dict[str, Any]:
+    """Fetch current docs for a public library via Context7 (keyless, unlimited)."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import context7_lookup
+
+        return context7_lookup(library, question)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_cache_stats() -> dict[str, Any]:
+    """Report semantic cache stats (exact-match LLM response cache)."""
+    try:
+        from creator_app.ai_team.semantic_cache import SemanticCache
+
+        return {"ok": True, **SemanticCache().stats(), "secret_values_exposed": False}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "CACHE_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
 def run_server() -> None:
     """Run the loopback Streamable HTTP MCP server until interrupted."""
     mcp.run(transport="streamable-http")
