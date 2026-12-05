@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           git cat-file -e "${BASE_SHA}^{commit}"
           git cat-file -e "${HEAD_SHA}^{commit}"
-          deleted="$(git diff --name-only --diff-filter=D "${BASE_SHA}" "${HEAD_SHA}" --)"
+          deleted="$(git diff --name-only --diff-filter=D "${BASE_SHA}...${HEAD_SHA}" --)"
           if [[ -n "${deleted}" ]]; then
             echo "::error::Repository policy blocks file deletion in pull requests."
             printf '%s\n' "${deleted}"
