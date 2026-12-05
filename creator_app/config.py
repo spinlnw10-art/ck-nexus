@@ -103,7 +103,10 @@ class Settings:
         configured_root = os.getenv("CKNEXUS_HOME", "").strip()
         runtime_root = Path(configured_root).expanduser() if configured_root else Path.cwd()
         runtime_root = runtime_root.resolve()
+        # Load local overrides first (highest precedence), then the shared .env.
+        # Both are gitignored; real process env vars still win over both.
         load_dotenv(runtime_root / ".env.local", override=False)
+        load_dotenv(runtime_root / ".env", override=False)
         database_value = os.getenv("CKNEXUS_DATABASE_PATH", "data/cknexus.db")
         database_path = Path(database_value)
         if not database_path.is_absolute():
