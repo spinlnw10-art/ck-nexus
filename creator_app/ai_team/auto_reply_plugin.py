@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from creator_app.credentials.llm_keypool import LlmKeyPool, LlmKeySpec
+from creator_app.integration_security import open_direct_request
 
 
 class AutoReplyError(RuntimeError):
@@ -168,6 +169,9 @@ class AutoReplyPlugin:
         timeout_seconds: float = 8.0,
         max_attempts: int = 3,
         max_prompt_chars: int = 12_000,
+        local_ollama: bool | None = None,
+        ollama_base_url: str | None = None,
+        ollama_model: str | None = None,
     ) -> None:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
@@ -178,6 +182,82 @@ class AutoReplyPlugin:
         self.timeout_seconds = timeout_seconds
         self.max_attempts = max_attempts
         self.max_prompt_chars = max_prompt_chars
+        self.local_ollama = (
+            os.getenv("CKNEXUS_OLLAMA_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+            if local_ollama is None
+            else local_ollama
+        )
+        self._open_local_url = open_url or open_direct_request
+        self.ollama_base_url = (
+            ollama_base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+        ).rstrip("/")
+        self.ollama_model = ollama_model or os.getenv("OLLAMA_MODEL", "qwen2.5-coder:1.5b")
+        parsed_ollama = urlparse(self.ollama_base_url)
+        if self.local_ollama and not (
+            parsed_ollama.scheme == "http"
+            and parsed_ollama.hostname in {"127.0.0.1", "localhost", "::1"}
+            and parsed_ollama.port in (None, 11434)
+            and not parsed_ollama.username
+            and not parsed_ollama.password
+            and not parsed_ollama.query
+            and not parsed_ollama.fragment
+            and not parsed_ollama.path
+        ):
+            raise ValueError("local Ollama endpoint must be loopback-only")
+
+    def _local_reply(self, prompt: str, *, max_tokens: int) -> dict[str, object] | None:
+        if not self.local_ollama:
+            return None
+        started = time.monotonic()
+        try:
+            tags_request = urllib.request.Request(
+                f"{self.ollama_base_url}/api/tags", headers={"Accept": "application/json"}
+            )
+            with self._open_local_url(
+                tags_request, timeout=min(self.timeout_seconds, 2.0)
+            ) as response:
+                tags = json.loads(response.read(1_048_576))
+            models = tags.get("models", []) if isinstance(tags, dict) else []
+            if not isinstance(models, list) or not any(
+                isinstance(item, dict)
+                and item.get("name") in {self.ollama_model, self.ollama_model + ":latest"}
+                for item in models
+            ):
+                return None
+            body = json.dumps(
+                {
+                    "model": self.ollama_model,
+                    "messages": [
+                        {"role": "system", "content": _SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                    "stream": False,
+                    "options": {"num_predict": max_tokens, "temperature": 0.2},
+                }
+            ).encode("utf-8")
+            request = urllib.request.Request(
+                f"{self.ollama_base_url}/api/chat",
+                data=body,
+                method="POST",
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+            )
+            with self._open_local_url(request, timeout=self.timeout_seconds) as response:
+                payload = json.loads(response.read(1_048_576))
+            message = payload.get("message") if isinstance(payload, dict) else None
+            answer = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(answer, str) or not answer.strip():
+                raise AutoReplyError("EMPTY_LOCAL_RESPONSE", "Local model returned no answer.")
+            return AutoReplyResult(
+                ok=True,
+                provider="ollama-local",
+                model=self.ollama_model,
+                response=answer.strip(),
+                latency_ms=round((time.monotonic() - started) * 1000),
+                attempts=1,
+                fallback_used=False,
+            ).as_dict()
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+            return None
 
     def reply(self, prompt: str, *, max_tokens: int = 512) -> dict[str, object]:
         prompt = prompt.strip()
@@ -187,6 +267,10 @@ class AutoReplyPlugin:
             raise AutoReplyError("PROMPT_TOO_LONG", "Request exceeds the configured size limit.")
         if not 1 <= max_tokens <= 2048:
             raise AutoReplyError("INVALID_TOKEN_LIMIT", "max_tokens must be between 1 and 2048.")
+
+        local_result = self._local_reply(prompt, max_tokens=max_tokens)
+        if local_result is not None:
+            return local_result
 
         pool = self._pool_factory()
         if pool is None:
@@ -265,12 +349,24 @@ class AutoReplyPlugin:
         raise AutoReplyError("PROVIDERS_UNAVAILABLE", safe_failure)
 
     def status(self) -> dict[str, object]:
+        local_status: dict[str, object] = {
+            "enabled": self.local_ollama,
+            "provider": "ollama-local" if self.local_ollama else None,
+            "model": self.ollama_model if self.local_ollama else None,
+            "endpoint": self.ollama_base_url if self.local_ollama else None,
+        }
         pool = self._pool_factory()
         if pool is None:
-            return {"configured": False, "providers": [], "secret_values_exposed": False}
+            return {
+                "configured": self.local_ollama,
+                "local": local_status,
+                "providers": [],
+                "secret_values_exposed": False,
+            }
         summary = pool.get_status_summary()
         return {
             "configured": True,
+            "local": local_status,
             "providers": [
                 {
                     "id": item["id"],
