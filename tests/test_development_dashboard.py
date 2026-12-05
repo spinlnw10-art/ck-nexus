@@ -106,28 +106,25 @@ def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, m
     import json
     from datetime import datetime, timedelta
 
-    import creator_app.api as api_module
-
     status_file = tmp_path / "data" / "dev_status.json"
     status_file.parent.mkdir(parents=True)
-    attacker_file = tmp_path / "attacker-controlled.json"
-    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(attacker_file))
-    settings = Settings(
-        database_path=tmp_path / "dev-status-api.db",
-        mock_ai=True,
-        access_token="status-token",
-        rate_limit_per_minute=50,
-        dev_team_enabled=True,
-        dev_team_web_search_enabled=False,
+    alternate_file = tmp_path / "alternate.json"
+    alternate_file.write_text(
+        json.dumps({"collected_at": datetime.now(UTC).isoformat(), "items": {"alternate": True}}),
+        encoding="utf-8",
     )
-    app = create_app(settings)
-    monkeypatch.setattr(api_module, "__file__", str(tmp_path / "creator_app" / "api.py"))
-    with TestClient(app) as client:
+    monkeypatch.setenv("CKNEXUS_HOME", str(tmp_path))
+    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(alternate_file))
+    monkeypatch.setenv("CKNEXUS_ENVIRONMENT", "development")
+    monkeypatch.setenv("CKNEXUS_MOCK_AI", "true")
+    monkeypatch.setenv("CKNEXUS_ACCESS_TOKEN", "status-token")
+
+    with TestClient(create_app()) as client:
         assert client.get("/api/dev-status").status_code == 401
         headers = {"Authorization": "Bearer status-token"}
         missing = client.get("/api/dev-status", headers=headers)
-        assert missing.status_code == 200 and missing.json()["stale"] is True
-        assert not attacker_file.exists()
+        assert missing.status_code == 200 and missing.json()["available"] is False
+        assert missing.json()["stale"] is True
         fresh = {
             "collected_at": datetime.now(UTC).isoformat(),
             "items": {
@@ -142,6 +139,8 @@ def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, m
         status_file.write_text(json.dumps(fresh), encoding="utf-8")
         response = client.get("/api/dev-status", headers=headers)
         assert response.status_code == 200 and response.json()["stale"] is False
+        assert response.json()["items"] == fresh["items"]
+        assert response.headers["Cache-Control"] == "no-store"
         fresh["collected_at"] = (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
         status_file.write_text(json.dumps(fresh), encoding="utf-8")
         stale = client.get("/api/dev-status", headers=headers)
