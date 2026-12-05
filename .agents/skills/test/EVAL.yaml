@@ -1,0 +1,11 @@
+skill: test
+version: 1
+success_criteria:
+  - output_contains: "RESULT:"
+  - output_contains: "COMMAND:"
+  - no_test_weakening: true
+  - focused_scope_preferred: true
+failure_modes:
+  - ran_full_suite_unnecessarily
+  - weakened_assertion
+  - hid_exit_status_via_pipe

@@ -45,3 +45,8 @@ After changing code:
 - record exact command, result and artifact;
 - distinguish execution from verification;
 - never label production-ready without production evidence.
+
+
+## Universal AI work contract
+
+Before every task, read the repository-root `AGENTS.md`. It defines the shared automatic task routing, specialist delegation, parallel-work rules, execution sequence, and evidence requirements for all coding agents. This file and `.claude/rules/` remain additional mandatory Claude-specific rules; neither contract overrides the other.

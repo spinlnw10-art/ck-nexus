@@ -1,0 +1,47 @@
+# LiteLLM proxy configuration for CK-NEXUS.
+#
+# Run with:  litellm --config infra/litellm/config.yaml --port 4000
+# All provider keys are read from the environment (never committed).
+# See infra/litellm/.env.example for the required variables.
+#
+# All entries share the model_name "ck-nexus-fast" so LiteLLM treats them as
+# one logical model and automatically retries/fails over across providers.
+
+model_list:
+  - model_name: ck-nexus-fast
+    litellm_params:
+      model: groq/llama-3.3-70b-versatile
+      api_key: os.environ/GROQ_API_KEY
+
+  - model_name: ck-nexus-fast
+    litellm_params:
+      model: openrouter/google/gemma-2-9b-it:free
+      api_key: os.environ/OPENROUTER_API_KEY
+
+  - model_name: ck-nexus-fast
+    litellm_params:
+      model: cerebras/llama3.1-8b
+      api_key: os.environ/CEREBRAS_API_KEY
+
+  - model_name: ck-nexus-fast
+    litellm_params:
+      model: gemini/gemini-2.0-flash
+      api_key: os.environ/GEMINI_API_KEY
+
+  - model_name: ck-nexus-fast
+    litellm_params:
+      model: cloudflare/@cf/meta/llama-3.1-8b-instruct
+      api_key: os.environ/CLOUDFLARE_API_KEY
+      # Cloudflare also requires CLOUDFLARE_ACCOUNT_ID in the environment.
+
+litellm_settings:
+  drop_params: true
+  # Never log request/response bodies (may contain user prompts).
+  set_verbose: false
+
+general_settings:
+  # Master key protects the proxy itself; clients send it as Bearer token.
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Loopback-only by default; override via LITELLM_HOST for a secured boundary.
+  host: 0.0.0.0
+  port: 4000

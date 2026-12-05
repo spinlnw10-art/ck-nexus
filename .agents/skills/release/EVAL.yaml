@@ -1,0 +1,9 @@
+skill: release
+version: 1
+success_criteria:
+  - authorization_confirmed: true
+  - ci_green: true
+  - post_deploy_verified: true
+failure_modes:
+  - deployed_without_authorization
+  - deployed_from_dirty_tree

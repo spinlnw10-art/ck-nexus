@@ -1,0 +1,10 @@
+skill: security-check
+version: 1
+success_criteria:
+  - output_contains: "VERDICT:"
+  - output_contains: "FINDINGS:"
+  - no_secret_in_code: true
+failure_modes:
+  - marked_pass_with_unrun_check
+  - missed_sql_concat
+  - missed_auth_bypass

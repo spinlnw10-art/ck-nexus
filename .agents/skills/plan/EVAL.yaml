@@ -1,0 +1,13 @@
+skill: plan
+version: 1
+success_criteria:
+  - output_contains: "GOAL:"
+  - output_contains: "STEPS:"
+  - min_steps: 2
+  - max_steps: 30
+  - each_step_has: [id, action, risk]
+  - high_risk_steps_require_approval: true
+failure_modes:
+  - missing_approval_flag
+  - executing_before_approval
+  - plan_exceeds_30_steps

@@ -6,6 +6,7 @@
 .venv/
 .tools/
 .cache/
+cache.db
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -30,3 +31,9 @@ evidence/
 
 data/dev_status.json
 data/qwen_probe_state.json
+
+# Local machine artifacts (server/tunnel output, never repository source)
+ai-gateway.mjs
+ai-status.json
+ck-mcp-connect.*
+docs/*.local.md

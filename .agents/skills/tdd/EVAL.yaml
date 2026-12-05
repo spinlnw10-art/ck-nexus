@@ -1,0 +1,10 @@
+skill: tdd
+version: 1
+success_criteria:
+  - red_step_observed: true
+  - minimal_implementation: true
+  - tests_green_after: true
+failure_modes:
+  - implementation_before_test
+  - test_weakened
+  - no_red_phase

@@ -17,17 +17,24 @@ Defaults:
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
 
 from creator_app.ai_team.auto_reply_plugin import AutoReplyError, AutoReplyPlugin
+from creator_app.ai_team.live_room import get_live_window
 from creator_app.ai_team.universal_system import UniversalSystem
 from creator_app.brain import BrainRuntime
 from creator_app.capability_fabric.catalog import (
@@ -75,6 +82,17 @@ _SENSITIVE_KEY_TERMS = frozenset(
         "secret_key",
         "refresh_token",
     }
+)
+
+_AUTO_COMM_ROOM_MAX_PARTICIPANTS = 20
+_AUTO_COMM_ROOM_MAX_CONTENT_CHARS = 32_768
+_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS = 128
+_AUTO_COMM_ROOM_MAX_SENDER_CHARS = 128
+_AUTO_COMM_ROOM_MAX_PARTICIPANT_CHARS = 128
+_AUTO_COMM_ROOM_LOCK = threading.Lock()
+_AUTO_COMM_SECRET_PATTERN = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._~+/-]{16,})",
+    re.I,
 )
 
 
@@ -144,6 +162,96 @@ def _task_result_error(code: str, message: str) -> dict[str, Any]:
         "production_status": "NO-GO",
         "release_evidence": False,
     }
+
+
+def _auto_comm_redact(text: Any) -> str:
+    if not isinstance(text, str):
+        return ""
+    return _AUTO_COMM_SECRET_PATTERN.sub("[REDACTED]", text)
+
+
+def _auto_comm_room_store() -> Any:
+    """Return the durable room store, or ``None`` when it is unavailable.
+
+    Persistence is best-effort by contract: a broken store must never abort a
+    room broadcast or a read-only room query.
+    """
+    try:
+        from creator_app.ai_team.room_store import get_room_store
+
+        return get_room_store()
+    except Exception:
+        return None
+
+
+def _auto_comm_persist(store: Any) -> Any:
+    """Build a persistence sink that redacts content before it is stored."""
+    from dataclasses import replace
+
+    def _persist(message: Any) -> None:
+        store.append(replace(message, content=_auto_comm_redact(message.content)))
+
+    return _persist
+
+
+def _auto_comm_room_messages(
+    room_id: str, store: Any, *buses: Any, limit: int | None = None
+) -> tuple[Any, ...]:
+    """Merge durable and in-memory histories, preferring durable duplicates."""
+    sources: list[tuple[Any, ...]] = []
+    if store is not None:
+        with contextlib.suppress(Exception):
+            stored = (
+                store.history(room_id, limit=limit)
+                if limit is not None
+                else store.history(room_id)
+            )
+            sources.append(tuple(stored))
+    for bus in buses:
+        if bus is None:
+            continue
+        with contextlib.suppress(Exception):
+            history = tuple(bus.history(conversation_id=room_id))
+            sources.append(history[-limit:] if limit is not None else history)
+    collected: list[Any] = []
+    seen: set[str] = set()
+    for source in sources:
+        for message in source:
+            message_id = getattr(message, "message_id", None)
+            if isinstance(message_id, str) and message_id:
+                if message_id in seen:
+                    continue
+                seen.add(message_id)
+            collected.append(message)
+    ordered = sorted(
+        collected,
+        key=lambda item: (
+            str(getattr(item, "created_at", "")),
+            str(getattr(item, "message_id", "")),
+        ),
+    )
+    return tuple(ordered[-limit:] if limit is not None else ordered)
+
+
+def _auto_comm_external_bus() -> Any:
+    factory = globals().get("_external_agent_team")
+    if not callable(factory):
+        return None
+    try:
+        team = factory()
+    except Exception:
+        return None
+    return getattr(team, "message_bus", None)
+
+
+def _auto_comm_external_charge(participant: str) -> tuple[bool, str] | None:
+    charger = globals().get("_external_agent_charge")
+    if not callable(charger):
+        return None
+    try:
+        return charger(participant)
+    except Exception:
+        return (False, "charge_unavailable")
 
 
 def _configured_host() -> str:
@@ -1178,6 +1286,629 @@ def cknexus_brain_propose_improvement(
 def cknexus_brain_journal_summary() -> dict[str, Any]:
     """Summarize persisted learning observations and pending improvement candidates."""
     return get_brain_runtime().journal_summary()
+
+
+def cknexus_auto_comm_room(
+    room_id: str = "",
+    participants: list[str] | None = None,
+    content: str = "",
+    sender: str = "gpt_commander",
+    idempotency_key: str = "",
+) -> dict[str, Any]:
+    """Run one bounded auto-communication room broadcast on the existing bus.
+
+    This is a suggestion-only channel: no execution, no file mutation, no external
+    mutation. Responses are redacted. NO-GO by default.
+    """
+    if not isinstance(content, str) or not content.strip():
+        return _task_result_error("EMPTY_CONTENT", "content must not be empty")
+    if len(content) > _AUTO_COMM_ROOM_MAX_CONTENT_CHARS:
+        return _task_result_error(
+            "CONTENT_TOO_LONG",
+            f"content exceeds {_AUTO_COMM_ROOM_MAX_CONTENT_CHARS} characters",
+        )
+    if _AUTO_COMM_SECRET_PATTERN.search(content):
+        return _task_result_error("SENSITIVE_CONTENT", "credential-like text rejected")
+
+    try:
+        sender = _task_text(sender, "sender", max_chars=_AUTO_COMM_ROOM_MAX_SENDER_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    if not isinstance(room_id, str):
+        return _task_result_error("INVALID_INPUT", "room_id must be a string")
+    room_id = room_id.strip() or f"room-{uuid4().hex}"
+    if len(room_id) > _AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS:
+        return _task_result_error("INVALID_INPUT", "room_id exceeds the maximum length")
+
+    if participants is None:
+        participants = []
+    if not isinstance(participants, list):
+        return _task_result_error("INVALID_INPUT", "participants must be a list")
+    if len(participants) > _AUTO_COMM_ROOM_MAX_PARTICIPANTS:
+        return _task_result_error(
+            "INVALID_INPUT",
+            f"participants exceeds {_AUTO_COMM_ROOM_MAX_PARTICIPANTS}",
+        )
+    cleaned_participants: list[str] = []
+    for item in participants:
+        try:
+            cleaned_participants.append(
+                _task_text(item, "participant", max_chars=_AUTO_COMM_ROOM_MAX_PARTICIPANT_CHARS)
+            )
+        except (ValueError, OverflowError) as exc:
+            return _task_result_error("INVALID_INPUT", str(exc))
+
+    if sender in cleaned_participants:
+        return _task_result_error(
+            "SELF_SENDER_PARTICIPANT", "sender must not be a participant"
+        )
+
+    if not isinstance(idempotency_key, str):
+        return _task_result_error("INVALID_INPUT", "idempotency_key must be a string")
+    idempotency_key = idempotency_key.strip()
+    if len(idempotency_key) > _TASK_ID_MAX_CHARS:
+        return _task_result_error("INVALID_INPUT", "idempotency_key exceeds the maximum length")
+
+    internal_bus = get_system().team.message_bus
+    external_bus = _auto_comm_external_bus()
+
+    # Attach durable persistence (best-effort, never override an existing sink).
+    store = _auto_comm_room_store()
+    if store is not None:
+        sink = _auto_comm_persist(store)
+        for _bus in (internal_bus, external_bus):
+            if _bus is not None and getattr(_bus, "_on_record", None) is None:
+                _bus._on_record = sink
+
+    internal_registered = set(internal_bus.status().get("registered_agents", []))
+    external_registered: set[str] = set()
+    if external_bus is not None:
+        external_registered = set(external_bus.status().get("registered_agents", []))
+
+    # Default to all registered agents when no participants are supplied.
+    if not cleaned_participants:
+        cleaned_participants = sorted((internal_registered | external_registered) - {sender})
+    if len(set(cleaned_participants)) > _AUTO_COMM_ROOM_MAX_PARTICIPANTS:
+        return _task_result_error(
+            "INVALID_INPUT",
+            f"resolved participants exceeds {_AUTO_COMM_ROOM_MAX_PARTICIPANTS}",
+        )
+
+    internal_targets: list[str] = []
+    external_targets: list[str] = []
+    skipped: list[str] = []
+    seen: set[str] = set()
+    for pid in cleaned_participants:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        if pid in internal_registered:
+            internal_targets.append(pid)
+        elif pid in external_registered:
+            external_targets.append(pid)
+        else:
+            skipped.append(pid)
+
+    # Charge external participants (fail-closed) before delivery.
+    charged_external: list[str] = []
+    for pid in external_targets:
+        charge = _auto_comm_external_charge(pid)
+        if charge is None or charge[0]:
+            charged_external.append(pid)
+        else:
+            skipped.append(pid)
+
+    if not internal_targets and not charged_external:
+        return _task_result_error(
+            "NO_AVAILABLE_PARTICIPANTS", "no registered or admitted participants available"
+        )
+
+    bus_idempotency_key = (
+        hashlib.sha256(f"{room_id}{chr(0)}{idempotency_key}".encode()).hexdigest()
+        if idempotency_key
+        else None
+    )
+    with _AUTO_COMM_ROOM_LOCK:
+        responses: list[dict[str, Any]] = []
+        for bus, targets in (
+            (internal_bus, internal_targets),
+            (external_bus, charged_external),
+        ):
+            if bus is None:
+                continue
+            for pid in targets:
+                try:
+                    message = bus.request(
+                        sender=sender,
+                        recipient=pid,
+                        content=content,
+                        conversation_id=room_id,
+                        idempotency_key=bus_idempotency_key,
+                    )
+                    responses.append(
+                        {
+                            "sender": message.sender,
+                            "recipient": message.recipient,
+                            "kind": message.kind,
+                            "content": _auto_comm_redact(message.content),
+                        }
+                    )
+                except Exception as exc:  # pragma: no cover - defensive
+                    responses.append(
+                        {
+                            "sender": pid,
+                            "recipient": sender,
+                            "kind": "error",
+                            "content": f"delivery_failed:{type(exc).__name__}",
+                        }
+                    )
+
+        history_size = len(internal_bus.history(conversation_id=room_id))
+        if external_bus is not None:
+            history_size += len(external_bus.history(conversation_id=room_id))
+
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "sender": sender,
+        "participants": sorted((set(internal_targets + charged_external)) - {sender}),
+        "skipped": skipped,
+        "responses": responses,
+        "response_count": len(responses),
+        "history_size": history_size,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+def cknexus_auto_comm_room_status(room_id: str) -> dict[str, Any]:
+    """Return redacted history for one auto-communication room (read-only)."""
+    try:
+        room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    internal_bus = get_system().team.message_bus
+    external_bus = _auto_comm_external_bus()
+
+    messages: list[dict[str, Any]] = []
+    source_messages = _auto_comm_room_messages(
+        room_id, _auto_comm_room_store(), internal_bus, external_bus, limit=100
+    )
+    for message in source_messages:
+        messages.append(
+            {
+                "message_id": message.message_id,
+                "conversation_id": message.conversation_id,
+                "correlation_id": message.correlation_id,
+                "sender": message.sender,
+                "recipient": message.recipient,
+                "kind": message.kind,
+                "content": _auto_comm_redact(message.content),
+                "hop_count": message.hop_count,
+                "created_at": message.created_at,
+            }
+        )
+
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "message_count": len(messages),
+        "messages": messages,
+        "internal_agents": internal_bus.status().get("registered_agents", []),
+        "external_agents": (
+            external_bus.status().get("registered_agents", []) if external_bus is not None else []
+        ),
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+
+CONFLICT_KEYWORDS = (
+    "disagree",
+    "conflict",
+    "risk",
+    "danger",
+    "unsafe",
+    "not safe",
+    "oppose",
+    "contradict",
+    "warning",
+    "error",
+    "fail",
+)
+
+
+def _auto_comm_conflict_pattern(keyword: str) -> re.Pattern[str]:
+    phrase = r"\s+".join(re.escape(part) for part in keyword.split())
+    return re.compile(rf"(?<!\w){phrase}(?!\w)", re.IGNORECASE)
+
+
+_AUTO_COMM_CONFLICT_PATTERNS = tuple(
+    (keyword, _auto_comm_conflict_pattern(keyword)) for keyword in CONFLICT_KEYWORDS
+)
+
+
+def _auto_comm_detect_conflicts(texts: list[str]) -> tuple[bool, list[str]]:
+    """Detect conflict terms as whole words/phrases, not arbitrary substrings."""
+    signals = [
+        keyword
+        for keyword, pattern in _AUTO_COMM_CONFLICT_PATTERNS
+        if any(pattern.search(text) for text in texts if isinstance(text, str))
+    ]
+    return bool(signals), signals
+
+
+def _auto_comm_consensus(
+    response_messages: list[Any],
+) -> tuple[bool, list[str]]:
+    """Require successful responses from at least two distinct participants."""
+    participants = sorted(
+        {
+            message.sender.strip()
+            for message in response_messages
+            if message.kind == "response"
+            and isinstance(message.sender, str)
+            and message.sender.strip()
+        }
+    )
+    return len(participants) >= 2, participants
+
+
+def cknexus_auto_comm_room_analyze(room_id: str) -> dict[str, Any]:
+    """Analyze a room for conflicts/consensus (heuristic, read-only)."""
+    try:
+        room_id = _task_text(room_id, "room_id", max_chars=_AUTO_COMM_ROOM_MAX_ROOM_ID_CHARS)
+    except (ValueError, OverflowError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+
+    history = _auto_comm_room_messages(
+        room_id,
+        _auto_comm_room_store(),
+        get_system().team.message_bus,
+        _auto_comm_external_bus(),
+    )
+    response_messages = [m for m in history if m.kind in {"response", "error"}]
+    successful_responses = [m for m in history if m.kind == "response"]
+    response_contents = [m.content for m in successful_responses]
+    conflict_detected, signals = _auto_comm_detect_conflicts(response_contents)
+    consensus, consensus_participants = _auto_comm_consensus(successful_responses)
+    consensus = consensus and not conflict_detected
+
+    return {
+        "ok": True,
+        "room_id": room_id,
+        "message_count": len(history),
+        "response_count": len(response_messages),
+        "successful_response_count": len(successful_responses),
+        "error_count": len(response_messages) - len(successful_responses),
+        "participants": sorted({m.sender for m in history if m.sender}),
+        "consensus_participants": consensus_participants,
+        "consensus_participant_count": len(consensus_participants),
+        "conflict_detected": conflict_detected,
+        "conflict_signals": signals,
+        "consensus": consensus,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+def cknexus_auto_comm_room_summary(room_id: str) -> dict[str, Any]:
+    """Summarize a room (heuristic, read-only)."""
+    analysis = cknexus_auto_comm_room_analyze(room_id)
+    if not analysis.get("ok"):
+        return analysis
+    summary = (
+        f"Room {analysis['room_id']}: {analysis['message_count']} messages from "
+        f"{len(analysis['participants'])} participants; "
+        f"{analysis['response_count']} responses "
+        f"({analysis['successful_response_count']} successful, "
+        f"{analysis['error_count']} errors); "
+        f"{analysis['consensus_participant_count']} independent responders; "
+        f"conflict={analysis['conflict_detected']}; "
+        f"consensus={analysis['consensus']}."
+    )
+    return {**analysis, "summary": summary}
+
+
+@mcp.tool(name="cknexus_auto_comm_room")
+async def _cknexus_auto_comm_room_tool(
+    room_id: str = "",
+    participants: list[str] | None = None,
+    content: str = "",
+    sender: str = "gpt_commander",
+    idempotency_key: str = "",
+) -> dict[str, Any]:
+    """Run the bounded room broadcast outside the MCP event loop."""
+    return await asyncio.to_thread(
+        cknexus_auto_comm_room,
+        room_id=room_id,
+        participants=participants,
+        content=content,
+        sender=sender,
+        idempotency_key=idempotency_key,
+    )
+
+
+@mcp.tool(name="cknexus_auto_comm_room_status")
+async def _cknexus_auto_comm_room_status_tool(room_id: str) -> dict[str, Any]:
+    """Read bounded room status outside the MCP event loop."""
+    return await asyncio.to_thread(cknexus_auto_comm_room_status, room_id)
+
+
+@mcp.tool(name="cknexus_auto_comm_room_analyze")
+async def _cknexus_auto_comm_room_analyze_tool(room_id: str) -> dict[str, Any]:
+    """Analyze room history outside the MCP event loop."""
+    return await asyncio.to_thread(cknexus_auto_comm_room_analyze, room_id)
+
+
+@mcp.tool(name="cknexus_auto_comm_room_summary")
+async def _cknexus_auto_comm_room_summary_tool(room_id: str) -> dict[str, Any]:
+    """Summarize room history outside the MCP event loop."""
+    return await asyncio.to_thread(cknexus_auto_comm_room_summary, room_id)
+
+
+@mcp.tool()
+def cknexus_live_post(
+    agent: str = "",
+    task: str = "",
+    kind: str = "status",
+    status: str = "working",
+    detail: str = "",
+    files: list[str] | None = None,
+) -> dict[str, Any]:
+    """Publish one live development event; the assigned peer auto-replies.
+
+    This is a coordination-only channel: no execution, no file mutation and no
+    external mutation. Values are redacted and bounded before they are stored.
+    """
+    try:
+        result = get_live_window().post(
+            agent=agent,
+            task=task,
+            kind=kind,
+            status=status,
+            detail=detail,
+            files=files,
+        )
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("LIVE_UNAVAILABLE", type(exc).__name__)
+    return {
+        **result,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_live_read(since_seq: int = 0, limit: int = 50) -> dict[str, Any]:
+    """Read live development events after ``since_seq`` (read-only)."""
+    try:
+        feed = get_live_window().feed
+        events = feed.events(since_seq=max(0, int(since_seq)), limit=limit)
+        last_seq = feed.last_seq()
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("LIVE_UNAVAILABLE", type(exc).__name__)
+    return {
+        "ok": True,
+        "since_seq": since_seq,
+        "event_count": len(events),
+        "events": [event.as_dict() for event in events],
+        "last_seq": last_seq,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_live_window(width: int = 72, events: int = 8) -> dict[str, Any]:
+    """Render the small live window: both agents, recent events, live feed."""
+    try:
+        window = get_live_window()
+        text = window.render(width=width, events=events)
+        presence = {
+            agent: event.as_dict() for agent, event in window.feed.presence().items()
+        }
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("LIVE_UNAVAILABLE", type(exc).__name__)
+    return {
+        "ok": True,
+        "window": text,
+        "presence": presence,
+        "production_status": "NO-GO",
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_production_plan(width: int = 76) -> dict[str, Any]:
+    """Show the ordered steps remaining before production (MCP-only label).
+
+    This is a read-only panel. It never runs a gate, never changes a gate
+    state, never merges and never deploys.
+    """
+    from creator_app.ai_team import production_plan
+
+    try:
+        steps = production_plan.collect()
+        rendered = production_plan.render(width=width, steps=steps)
+    except (TypeError, ValueError) as exc:
+        return _task_result_error("INVALID_INPUT", str(exc))
+    except Exception as exc:  # pragma: no cover - defensive
+        return _task_result_error("PLAN_UNAVAILABLE", type(exc).__name__)
+    current = production_plan.next_step(steps)
+    head = production_plan.head_sha()
+    return {
+        "ok": True,
+        "window": rendered,
+        "steps": [step.as_dict() for step in steps],
+        "head_sha": head,
+        "release_subject": production_plan.subject_for(head),
+        "counts": production_plan.counts(steps),
+        "next_step": current.as_dict() if current else None,
+        "note": production_plan.NOTE,
+        "production_status": "NO-GO",
+        "gate_state_changed": False,
+        "external_mutation_authorized": False,
+        "release_evidence": False,
+        "secret_values_exposed": False,
+    }
+
+
+@mcp.tool()
+def cknexus_ai_chat_litellm(request: str, max_tokens: int = 512) -> dict[str, Any]:
+    """Answer via the local LiteLLM proxy (free providers, auto failover).
+
+    Routes through ``CKNEXUS_LITELLM_BASE_URL`` (OpenAI-compatible). The proxy
+    aggregates Groq / OpenRouter :free / Cerebras / Gemini / Cloudflare behind
+    one model name ``ck-nexus-fast``. No provider keys are held here; the proxy
+    owns them. See ``infra/litellm/README.md``.
+    """
+    if not isinstance(request, str) or not request.strip():
+        return {"ok": False, "error_code": "EMPTY_REQUEST", "message": "request must not be empty"}
+    if not 1 <= max_tokens <= 4096:
+        return {"ok": False, "error_code": "INVALID_TOKEN_LIMIT", "message": "max_tokens must be 1..4096"}
+    try:
+        from creator_app.ai_team.litellm_proxy import chat_routed, status
+
+        result = chat_routed(request.strip(), max_tokens=max_tokens)
+        if not result.get("ok"):
+            return {**result, "provider_status": status()}
+        return result
+    except Exception as exc:  # noqa: BLE001 - fail closed, no secret leakage
+        return {
+            "ok": False,
+            "error_code": "LITELLM_UNAVAILABLE",
+            "message": f"LiteLLM integration unavailable ({type(exc).__name__}).",
+            "secret_values_exposed": False,
+        }
+
+
+@mcp.tool()
+def cknexus_litellm_status() -> dict[str, Any]:
+    """Show LiteLLM proxy configuration without exposing secrets."""
+    try:
+        from creator_app.ai_team.litellm_proxy import status
+
+        return status()
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "ok": False,
+            "error_code": "LITELLM_UNAVAILABLE",
+            "message": f"LiteLLM integration unavailable ({type(exc).__name__}).",
+            "secret_values_exposed": False,
+        }
+
+
+@mcp.tool()
+def cknexus_deepwiki_ask(repo: str, question: str) -> dict[str, Any]:
+    """Ask a question about a public GitHub repo via DeepWiki (keyless MCP)."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import deepwiki_ask
+
+        return deepwiki_ask(repo, question)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_parallel_search(query: str) -> dict[str, Any]:
+    """Search the web via Parallel MCP (keyless, no account)."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import parallel_search
+
+        return parallel_search(query)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_firecrawl_scrape(url: str) -> dict[str, Any]:
+    """Scrape a URL to clean text via Firecrawl keyless MCP."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import firecrawl_scrape
+
+        return firecrawl_scrape(url)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_plan_create(goal: str, steps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Create a Plan->Act->Reflect plan. Returns steps + approval_needed. Does not execute."""
+    try:
+        from creator_app.ai_team.plan_act_reflect import PlanActReflect
+
+        return PlanActReflect().plan(goal, steps)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "PLAN_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_context7_lookup(library: str, question: str) -> dict[str, Any]:
+    """Fetch current docs for a public library via Context7 (keyless, unlimited)."""
+    try:
+        from creator_app.ai_team.free_mcp_clients import context7_lookup
+
+        return context7_lookup(library, question)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "FREE_MCP_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_cache_stats() -> dict[str, Any]:
+    """Report semantic cache stats (exact-match LLM response cache)."""
+    try:
+        from creator_app.ai_team.semantic_cache import SemanticCache
+
+        return {"ok": True, **SemanticCache().stats(), "secret_values_exposed": False}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "CACHE_UNAVAILABLE", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_research(query: str, max_summary_chars: int = 1200) -> dict[str, Any]:
+    """Run a research task in an isolated subagent and return a compact summary."""
+    try:
+        from creator_app.ai_team.researcher_subagent import research
+
+        return research(query, max_summary_chars=max_summary_chars)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "RESEARCH_FAILED", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
+
+
+@mcp.tool()
+def cknexus_plan_run(goal: str, steps: list[dict[str, Any]] | None = None, approve_all: bool = False) -> dict[str, Any]:
+    """Run a full Plan->Act->Reflect loop. High/med risk steps need approval unless approve_all=True."""
+    try:
+        from creator_app.ai_team.plan_act_reflect import PlanActReflect
+
+        par = PlanActReflect()
+        if approve_all:
+            par.approve([s.get("id", f"s{i+1}") for i, s in enumerate(steps or [])])
+        return par.run(goal, steps)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "PLAN_RUN_FAILED", "message": f"{type(exc).__name__}", "secret_values_exposed": False}
 
 
 def run_server() -> None:

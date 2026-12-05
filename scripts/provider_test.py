@@ -59,7 +59,7 @@ def print_scan(scan: list[dict]) -> int:
 async def test_routing() -> None:
     """Try routing a test prompt through available free providers."""
     qt = QuotaTracker()
-    adapters = build_free_adapters(quota_tracker=qt)
+    adapters = build_free_adapters(quota_tracker=qt, allow_limited_free_tier=True)
 
     if not adapters:
         print("  ⚠️  No free provider keys found. Set at least one:")

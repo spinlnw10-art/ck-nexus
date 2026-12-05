@@ -81,3 +81,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 [tool.bandit]
 exclude_dirs = ["tests", ".venv"]
 skips = ["B101"]
+
+[tool.skylos]
+exclude = ["services/email_gateway/migrations", "migrations"]
