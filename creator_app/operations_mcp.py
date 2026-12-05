@@ -5,10 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
+import stat
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import httpx
 from mcp import ClientSession
@@ -17,8 +16,10 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 CONTROLLER = "http://127.0.0.1:18766"
-REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
-HERMES_HOST = re.compile(r"[a-z0-9-]+\.hostingersite\.com")
+GITHUB_API = "https://api.github.com"
+REPOSITORY_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+)
 FLEET_TARGETS = frozenset({"termux", "vps", "sandbox_vm"})
 READ_ONLY = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=True
@@ -26,57 +27,90 @@ READ_ONLY = ToolAnnotations(
 mcp = FastMCP("CK-NEXUS Operations")
 
 
-async def _http_status(client: httpx.AsyncClient, url: str) -> int | None:
+async def _status(client: httpx.AsyncClient, path: str) -> int | None:
     try:
-        async with client.stream("GET", url) as response:
+        async with client.stream("GET", path) as response:
             return response.status_code
     except httpx.HTTPError:
         return None
 
 
-def _hermes_status_url() -> str | None:
-    try:
-        url = urlsplit(os.getenv("CKNEXUS_OPERATIONS_HERMES_URL", ""))
+def _fleet_http_client(
+    headers: dict[str, str] | None = None,
+    timeout: httpx.Timeout | None = None,
+    auth: httpx.Auth | None = None,
+) -> httpx.AsyncClient:
+    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth, trust_env=False)
+
+
+def _read_fleet_token() -> str:
+    path = Path.home() / ".config" / "ck-nexus-mcp" / "token"
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        metadata = os.fstat(stream.fileno())
         if (
-            url.scheme == "https"
-            and HERMES_HOST.fullmatch(url.hostname or "")
-            and url.netloc == url.hostname
-            and url.path in {"", "/"}
-            and not url.query
-            and not url.fragment
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != os.getuid()
+            or metadata.st_mode & 0o077
         ):
-            return f"https://{url.hostname}/login"
-    except ValueError:
-        pass
-    return None
+            raise ValueError("invalid_fleet_credential")
+        raw = stream.read(4098)
+    if len(raw) > 4097:
+        raise ValueError("invalid_fleet_credential")
+    token = raw.rstrip(b"\r\n")
+    if not 32 <= len(token) <= 4096 or any(c <= 32 or c >= 127 for c in token):
+        raise ValueError("invalid_fleet_credential")
+    return token.decode("ascii")
+
+
+def _fleet_targets(rows: list[Any]) -> dict[str, Any]:
+    found: dict[str, bool] = {}
+    duplicate: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("target"), str):
+            continue
+        target = row["target"]
+        if target not in FLEET_TARGETS or not isinstance(row.get("online"), bool):
+            continue
+        if target in found:
+            duplicate.add(target)
+        found[target] = row["online"]
+    return {
+        "ok": found.keys() == FLEET_TARGETS and not duplicate,
+        "targets": [
+            {
+                "target": target,
+                "online": None if target in duplicate else found.get(target),
+                "reported": target in found and target not in duplicate,
+            }
+            for target in sorted(FLEET_TARGETS)
+        ],
+    }
 
 
 @mcp.tool(annotations=READ_ONLY)
 async def tool_connections() -> dict[str, Any]:
-    """List integrations and live reachability where this MCP has access."""
-    hermes_url = _hermes_status_url()
-    async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-        controller = _http_status(client, f"{CONTROLLER}/health")
-        github = _http_status(client, "https://api.github.com/")
-        if hermes_url:
-            controller_status, github_status, hermes_status = await asyncio.gather(
-                controller, github, _http_status(client, hermes_url)
-            )
-        else:
-            controller_status, github_status = await asyncio.gather(controller, github)
-            hermes_status = None
+    """List integrations and reachability for the configured transport boundaries."""
+    async with (
+        httpx.AsyncClient(base_url=CONTROLLER, timeout=5, trust_env=False) as controller,
+        httpx.AsyncClient(base_url=GITHUB_API, timeout=5, trust_env=False) as github,
+    ):
+        controller_status, github_status = await asyncio.gather(
+            _status(controller, "/health"), _status(github, "/")
+        )
+    try:
+        _read_fleet_token()
+        fleet_configured = True
+    except (OSError, ValueError):
+        fleet_configured = False
     return {
         "controller": {
             "reachable": controller_status == 200,
-            "upstream_bearer_configured": bool(os.getenv("CKNEXUS_OPERATIONS_FLEET_TOKEN_FILE")),
+            "upstream_bearer_configured": fleet_configured,
             "tool": "fleet_status",
         },
         "github": {"reachable": github_status == 200, "tool": "github_pull_request"},
-        "hermes": {
-            "login_reachable": hermes_status == 200,
-            "configured": bool(hermes_url),
-            "model_access": "not_verified",
-        },
+        "hermes": "separate_authenticated_connection",
         "gmail": "separate_chatgpt_connection",
         "desktop_commander": "separate_chatgpt_connection",
         "hostinger": "credential_required",
@@ -89,20 +123,21 @@ async def tool_connections() -> dict[str, Any]:
 @mcp.tool(annotations=READ_ONLY)
 async def fleet_status() -> dict[str, Any]:
     """Read Termux, VPS and Sandbox health through the existing fleet controller."""
-    token_path = os.getenv("CKNEXUS_OPERATIONS_FLEET_TOKEN_FILE")
-    if not token_path:
-        return {"ok": False, "error": "fleet_credential_not_configured"}
     try:
-        with Path(token_path).open(encoding="utf-8") as stream:
-            token = stream.read(4097).strip()
-        if not 32 <= len(token) <= 4096:
-            return {"ok": False, "error": "invalid_fleet_credential"}
+        token = _read_fleet_token()
+    except FileNotFoundError:
+        return {"ok": False, "error": "fleet_credential_not_configured"}
+    except (OSError, ValueError):
+        return {"ok": False, "error": "invalid_fleet_credential"}
+
+    try:
         async with asyncio.timeout(25):
             async with streamablehttp_client(
                 f"{CONTROLLER}/mcp",
                 headers={"Authorization": f"Bearer {token}"},
                 timeout=7,
                 sse_read_timeout=22,
+                httpx_client_factory=_fleet_http_client,
             ) as (read, write, _):
                 async with ClientSession(read, write) as session:
                     await session.initialize()
@@ -115,15 +150,7 @@ async def fleet_status() -> dict[str, Any]:
         targets = data.get("targets") if isinstance(data, dict) else None
         if not isinstance(targets, list):
             return {"ok": False, "error": "invalid_fleet_result"}
-        statuses = [
-            {"target": row["target"], "online": row["online"]}
-            for row in targets
-            if isinstance(row, dict)
-            and isinstance(row.get("target"), str)
-            and row["target"] in FLEET_TARGETS
-            and isinstance(row.get("online"), bool)
-        ]
-        return {"ok": bool(statuses), "targets": statuses}
+        return _fleet_targets(targets)
     except Exception:
         return {"ok": False, "error": "fleet_status_unavailable"}
 
@@ -132,17 +159,22 @@ async def fleet_status() -> dict[str, Any]:
 async def github_pull_request(number: int) -> dict[str, Any]:
     """Read a public pull request for the operator-configured GitHub repository."""
     repo = os.getenv("CKNEXUS_OPERATIONS_GITHUB_REPO", "")
-    if not REPOSITORY.fullmatch(repo) or any(part in {".", ".."} for part in repo.split("/")):
+    owner, sep, project = repo.partition("/")
+    if not sep or not all(
+        1 <= len(part) <= limit and part not in {".", ".."} and set(part) <= REPOSITORY_CHARACTERS
+        for part, limit in ((owner, 39), (project, 100))
+    ):
         return {"ok": False, "error": "github_repository_not_configured"}
     if not 1 <= number <= 2_147_483_647:
         return {"ok": False, "error": "invalid_pull_request_number"}
     try:
         async with httpx.AsyncClient(
+            base_url=GITHUB_API,
             timeout=8,
             trust_env=False,
             headers={"Accept": "application/vnd.github+json", "User-Agent": "CK-NEXUS Operations"},
         ) as client:
-            response = await client.get(f"https://api.github.com/repos/{repo}/pulls/{number}")
+            response = await client.get(f"/repos/{repo}/pulls/{number}")
         if response.status_code != 200:
             return {"ok": False, "http_status": response.status_code}
         data = response.json()
