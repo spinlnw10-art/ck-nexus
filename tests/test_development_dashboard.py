@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import UTC
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from creator_app import api
 from creator_app.api import create_app
 from creator_app.config import Settings
 
@@ -102,7 +104,10 @@ def test_human_approval_requires_and_accepts_configured_bearer_token(tmp_path: P
     assert approved.json()["fingerprint"] == "b" * 64
 
 
-def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("configured_home", [True, False], ids=["installed", "source-checkout"])
+def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured_home: bool
+) -> None:
     import json
     from datetime import datetime, timedelta
 
@@ -113,7 +118,16 @@ def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, m
         json.dumps({"collected_at": datetime.now(UTC).isoformat(), "items": {"alternate": True}}),
         encoding="utf-8",
     )
-    monkeypatch.setenv("CKNEXUS_HOME", str(tmp_path))
+    working_dir = tmp_path / "working-dir"
+    working_dir.mkdir()
+    monkeypatch.chdir(working_dir)
+    monkeypatch.setattr(api, "DEFAULT_DEVELOPMENT_STATUS_ROOT", tmp_path)
+    monkeypatch.setenv("CKNEXUS_DATABASE_PATH", str(tmp_path / "test.db"))
+    if configured_home:
+        monkeypatch.setenv("CKNEXUS_HOME", str(tmp_path))
+        monkeypatch.setattr(api, "DEFAULT_DEVELOPMENT_STATUS_ROOT", working_dir)
+    else:
+        monkeypatch.delenv("CKNEXUS_HOME", raising=False)
     monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(alternate_file))
     monkeypatch.setenv("CKNEXUS_ENVIRONMENT", "development")
     monkeypatch.setenv("CKNEXUS_MOCK_AI", "true")

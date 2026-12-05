@@ -16,9 +16,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-configured_root = os.getenv("CKNEXUS_HOME", "").strip()
-RUNTIME_ROOT = Path(configured_root).expanduser().resolve() if configured_root else ROOT
-OUTPUT = Path(os.getenv("CKNEXUS_DEV_STATUS_FILE", RUNTIME_ROOT / "data/dev_status.json"))
+OUTPUT = Path(os.getenv("CKNEXUS_DEV_STATUS_FILE", ROOT / "data/dev_status.json"))
 TIMEOUT = 20
 SECRET_PATTERNS = (
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*"),
