@@ -1239,6 +1239,194 @@ def cknexus_gitlab_duo_flow_status(workflow_id: int) -> dict[str, Any]:
     return gitlab_duo_flow_status(workflow_id)
 
 
+
+def _cknexus_mcp_registry_snapshot() -> dict[str, Any]:
+    """Inspect source-declared MCP tools without importing or invoking their handlers."""
+    import ast
+
+    source_path = Path(__file__).resolve()
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    rows: list[dict[str, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        decorated = any(
+            isinstance(dec, ast.Call)
+            and isinstance(dec.func, ast.Attribute)
+            and isinstance(dec.func.value, ast.Name)
+            and dec.func.value.id == "mcp"
+            and dec.func.attr == "tool"
+            for dec in node.decorator_list
+        )
+        if not decorated:
+            continue
+        doc = ast.get_docstring(node) or "No description supplied."
+        category = node.name.removeprefix("cknexus_").split("_", 1)[0]
+        rows.append(
+            {"name": node.name, "category": category, "description": doc.splitlines()[0][:240]}
+        )
+    rows.sort(key=lambda row: row["name"])
+    return {
+        "registry": "CK-NEXUS Agnes MCP",
+        "source": str(source_path.relative_to(source_path.parents[2])),
+        "status": "source_inventory_only",
+        "catalog_status": "source_declared_inventory",
+        "runtime_registration_verified": False,
+        "count": len(rows),
+        "tools": rows,
+        "execution_performed": False,
+        "secrets_included": False,
+        "production_status": "NO-GO",
+    }
+
+
+@mcp.tool()
+def cknexus_mcp_tool_inventory(
+    category: str | None = None, limit: int = 50, offset: int = 0
+) -> dict[str, Any]:
+    """List source-declared CK-NEXUS Agnes MCP tools; inventory only, no tool execution."""
+    if not 1 <= limit <= 50 or offset < 0:
+        return {"ok": False, "error": "invalid_pagination", "results": []}
+    snapshot = _cknexus_mcp_registry_snapshot()
+    rows = snapshot["tools"]
+    if category:
+        wanted = category.strip().casefold()
+        rows = [row for row in rows if row["category"].casefold() == wanted]
+    total = len(rows)
+    page = rows[offset : offset + limit]
+    next_offset = offset + len(page) if offset + len(page) < total else None
+    return {
+        **snapshot,
+        "count": len(page),
+        "total_matches": total,
+        "limit": limit,
+        "offset": offset,
+        "next_offset": next_offset,
+        "has_more": next_offset is not None,
+        "tools": page,
+    }
+
+
+@mcp.tool()
+def cknexus_mcp_tool_search(
+    query: str, limit: int = 10, offset: int = 0
+) -> dict[str, Any]:
+    """Search CK-NEXUS Agnes MCP tool names and descriptions; read-only catalog search."""
+    query = query.strip().casefold()
+    if not query:
+        return {"ok": False, "error": "query_required", "results": []}
+    if not 1 <= limit <= 50 or offset < 0:
+        return {"ok": False, "error": "invalid_pagination", "results": []}
+    snapshot = _cknexus_mcp_registry_snapshot()
+    matches = [
+        row for row in snapshot["tools"]
+        if (
+            query in row["name"].casefold()
+            or query in row["category"].casefold()
+            or query in row["description"].casefold()
+        )
+    ]
+    total = len(matches)
+    results = matches[offset : offset + limit]
+    next_offset = offset + len(results) if offset + len(results) < total else None
+    return {
+        "ok": True, "query": query, "count": len(results), "total_matches": total,
+        "limit": limit, "offset": offset, "next_offset": next_offset,
+        "has_more": next_offset is not None, "results": results,
+        "catalog_status": "source_declared_inventory",
+        "runtime_registration_verified": False,
+        "execution_performed": False, "production_status": "NO-GO",
+    }
+
+
+@mcp.resource("cknexus://mcp/tool-registry")
+def cknexus_mcp_tool_registry_resource() -> str:
+    """Read-only MCP resource containing the source-declared Agnes tool inventory."""
+    return json.dumps(_cknexus_mcp_registry_snapshot(), ensure_ascii=False, sort_keys=True)
+
+
+def _cknexus_external_tool_catalog() -> dict[str, Any]:
+    """Load the session metadata snapshot; it is not a runtime connector registry."""
+    root = Path(__file__).resolve().parents[2]
+    catalog_path = root / "docs" / "integrations" / "chatgpt-session-tool-catalog.json"
+    if not catalog_path.is_file():
+        return {"ok": False, "error": "session_tool_catalog_missing", "providers": {}}
+    try:
+        payload = json.loads(catalog_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"ok": False, "error": "session_tool_catalog_unreadable", "providers": {}}
+    return payload if isinstance(payload, dict) else {"ok": False, "error": "invalid_catalog_shape"}
+
+
+@mcp.tool()
+def cknexus_external_tool_catalog_search(
+    query: str = "",
+    provider: str = "",
+    limit: int = 20,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """Search saved ChatGPT session metadata; all returned entries are catalog-only."""
+    if not 1 <= limit <= 50 or offset < 0:
+        return {"ok": False, "error": "invalid_pagination", "results": []}
+    snapshot = _cknexus_external_tool_catalog()
+    if snapshot.get("ok") is False:
+        return snapshot
+    q = query.strip().casefold()
+    p = provider.strip().casefold()
+    results: list[dict[str, str]] = []
+    provider_matches = sorted(
+        provider_name
+        for provider_name in snapshot.get("providers", {})
+        if not p or p in provider_name.casefold()
+    )
+    for provider_name in provider_matches:
+        bundle = snapshot["providers"][provider_name]
+        for tool in bundle.get("tools", []):
+            haystack = (
+                f"{provider_name} {tool.get('name', '')} "
+                f"{tool.get('description', '')}"
+            ).casefold()
+            if q and q not in haystack:
+                continue
+            results.append({
+                "provider": provider_name,
+                "name": tool.get("name", ""),
+                "description": tool.get("description", ""),
+                "availability_status": "catalog_only",
+                "connection_status": "not_verified_in_cknexus",
+                "execution_available_from_cknexus": False,
+            })
+    total = len(results)
+    page = results[offset : offset + limit]
+    next_offset = offset + len(page) if offset + len(page) < total else None
+    return {
+        "ok": True,
+        "catalog_type": snapshot.get("catalog_type"),
+        "catalog_status": "catalog_only",
+        "catalog_generated_at": snapshot.get("generated_at"),
+        "query": q,
+        "provider_filter": p,
+        "provider_matches": provider_matches,
+        "count": len(page),
+        "total_matches": total,
+        "limit": limit,
+        "offset": offset,
+        "next_offset": next_offset,
+        "has_more": next_offset is not None,
+        "results": page,
+        "execution_available_from_cknexus": False,
+        "note": (
+            "Session metadata only. This does not prove a connector is connected "
+            "to CK-NEXUS; each owning connector and authorization must be verified separately."
+        ),
+    }
+
+
+@mcp.resource("cknexus://mcp/chatgpt-session-tool-catalog")
+def cknexus_external_tool_catalog_resource() -> str:
+    """Expose the saved ChatGPT tool metadata snapshot as a read-only MCP resource."""
+    return json.dumps(_cknexus_external_tool_catalog(), ensure_ascii=False, sort_keys=True)
+
 def run_server() -> None:
     """Run the loopback Streamable HTTP MCP server until interrupted."""
     mcp.run(transport="streamable-http")
