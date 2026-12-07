@@ -1,9 +1,6 @@
 name: Block deleted files
 
 # The main-branch ruleset requires a status check named "Block deleted files".
-# Until now no workflow produced that check, so the requirement could never be
-# satisfied and no pull request could merge. This job is that check.
-#
 # Policy: a pull request may add and modify files, but must not delete a
 # tracked file. Deletions need to go through an explicit, reviewed exception
 # rather than slip in with an unrelated change.
@@ -20,26 +17,30 @@ jobs:
     name: Block deleted files
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the pull request
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Check out pull request head
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Reject tracked-file deletions
+      - name: Reject deleted paths
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$BASE_SHA"
+          git cat-file -e "${BASE_SHA}^{commit}"
+          git cat-file -e "${HEAD_SHA}^{commit}"
           # Three dots: compare from the merge base, so a file that main gained
           # after this branch forked is not mistaken for a deletion here.
           # --no-renames: a move removes the original path, and the policy is
           # about paths disappearing, not about how git chooses to label them.
-          deleted="$(git diff --no-renames --name-only --diff-filter=D "$BASE_SHA...$HEAD_SHA")"
-          if [ -n "$deleted" ]; then
-            echo "This pull request deletes tracked files, which the repository policy forbids:"
-            printf '%s\n' "$deleted"
+          deleted="$(git diff --no-renames --name-only --diff-filter=D "${BASE_SHA}...${HEAD_SHA}" --)"
+          if [[ -n "${deleted}" ]]; then
+            echo "::error::Repository policy blocks file deletion in pull requests."
+            printf '%s\n' "${deleted}"
             exit 1
           fi
-          echo "No tracked files deleted."
+          echo "No deleted files detected."
