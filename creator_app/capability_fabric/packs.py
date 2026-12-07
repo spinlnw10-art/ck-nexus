@@ -25,6 +25,8 @@ PACK_ID_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 SPEC_RE = re.compile(r"^(>=|==)?(\d+)\.(\d+)\.(\d+)$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+SOURCE_KEYS = ("repo", "commit", "license")
 
 PROVIDE_KINDS = ("connectors", "skills", "agents", "workflows")
 MANIFEST_KEYS = ("id", "version", "source", "provides", "requires", "risk", "quarantined")
@@ -85,10 +87,25 @@ class PackManifest:
         repo = need("repo", str, "source")
         commit = need("commit", str, "source")
         license_name = need("license", str, "source")
+        source_raw = raw["source"]
+        unknown_source = set(source_raw) - set(SOURCE_KEYS)
+        if unknown_source:
+            raise PackManifestError(
+                f"{origin}: unsupported source keys {sorted(unknown_source)}"
+            )
+        if not REPO_RE.match(repo):
+            raise PackManifestError(f"{origin}: source.repo must be owner/repository")
         if not COMMIT_RE.match(commit):
             raise PackManifestError(f"{origin}: source.commit is not a git SHA")
         if not license_name.strip():
             raise PackManifestError(f"{origin}: source.license must be declared")
+
+        provides_raw = raw["provides"]
+        unknown_provides = set(provides_raw) - set(PROVIDE_KINDS)
+        if unknown_provides:
+            raise PackManifestError(
+                f"{origin}: unsupported provides keys {sorted(unknown_provides)}"
+            )
 
         provides: dict[str, list[str]] = {}
         for kind in PROVIDE_KINDS:
