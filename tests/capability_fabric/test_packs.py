@@ -151,6 +151,23 @@ def test_missing_license_is_rejected(tmp_path: Path) -> None:
         PackManifest.from_mapping(raw, origin=Path("pack.json"))
 
 
+@pytest.mark.parametrize(
+    "section,mutation",
+    [
+        ("source", {"extra": "ignored-by-current-validator"}),
+        ("source", {"repo": "https://example.org/project"}),
+        ("provides", {"permissions": ["admin"]}),
+    ],
+)
+def test_nested_manifest_properties_match_schema_contract(
+    tmp_path: Path, section: str, mutation: dict
+) -> None:
+    raw = make_pack(tmp_path)
+    raw[section].update(mutation)
+    with pytest.raises(PackManifestError):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
+
+
 def test_scanner_blocks_pack_when_runtime_is_older_than_requires(tmp_path: Path) -> None:
     write_pack(tmp_path, make_pack(tmp_path, requires={"ck_nexus": ">=0.3.0"}))
     blocked = PackScanner("0.2.0").scan(tmp_path / "packs")
@@ -164,3 +181,24 @@ def test_scanner_ignores_stray_files_and_dirs_without_manifest(tmp_path: Path) -
     (tmp_path / "packs" / "not-a-pack").mkdir()
     (tmp_path / "packs" / "README.md").write_text("hello", encoding="utf-8")
     assert PackScanner("0.2.0").scan(tmp_path / "packs") == []
+
+
+def test_missing_provides_is_rejected_as_manifest_error(tmp_path: Path) -> None:
+    raw = make_pack(tmp_path)
+    del raw["provides"]
+    with pytest.raises(PackManifestError, match="provides is missing"):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
+
+
+def test_null_provides_is_rejected_as_manifest_error(tmp_path: Path) -> None:
+    raw = make_pack(tmp_path)
+    raw["provides"] = None
+    with pytest.raises(PackManifestError, match="provides has the wrong type"):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
+
+
+def test_repo_slug_with_trailing_newline_is_rejected(tmp_path: Path) -> None:
+    raw = make_pack(tmp_path)
+    raw["source"]["repo"] = "owner/repo\n"
+    with pytest.raises(PackManifestError, match="owner/repository"):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
