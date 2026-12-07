@@ -32,7 +32,11 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags origin "$BASE_SHA"
-          deleted="$(git diff --name-only --diff-filter=D "$BASE_SHA" "$HEAD_SHA")"
+          # Three dots: compare from the merge base, so a file that main gained
+          # after this branch forked is not mistaken for a deletion here.
+          # --no-renames: a move removes the original path, and the policy is
+          # about paths disappearing, not about how git chooses to label them.
+          deleted="$(git diff --no-renames --name-only --diff-filter=D "$BASE_SHA...$HEAD_SHA")"
           if [ -n "$deleted" ]; then
             echo "This pull request deletes tracked files, which the repository policy forbids:"
             printf '%s\n' "$deleted"
