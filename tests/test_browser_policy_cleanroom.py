@@ -128,3 +128,58 @@ def test_audit_chain_detects_truncation(tmp_path) -> None:
     # instead a re-appended entry must not chain onto the removed hash
     appended = chain.append("c", {"n": 3})
     assert appended["prev_hash"] != json.loads(rows[1])["hash"]
+
+
+_CREDENTIAL_ACTIONS = [
+    "read_cookies",
+    "extract_credentials",
+    "list_passwords",
+    "readCookies",
+    "submitPayment",
+    "get_api_key",
+    "dump_tokens",
+]
+
+
+@pytest.mark.parametrize("action", _CREDENTIAL_ACTIONS)
+def test_credential_actions_are_blocked_whatever_the_inflection(action: str) -> None:
+    assert classify_browser_action(action).decision is BrowserDecision.BLOCKED
+
+
+def test_audit_chain_verifies_a_log_longer_than_two_entries(tmp_path) -> None:
+    path = tmp_path / "audit.jsonl"
+    chain = AuditChain(path)
+    for index in range(5):
+        chain.append("step", {"n": index})
+    result = chain.verify()
+    assert result["ok"] is True
+    assert result["entries"] == 5
+
+
+def test_audit_chain_refuses_to_chain_onto_a_corrupt_tail(tmp_path) -> None:
+    path = tmp_path / "audit.jsonl"
+    chain = AuditChain(path)
+    chain.append("a", {"n": 1})
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"time": 0, "event": "damaged"\n')
+    with pytest.raises(ValueError):
+        chain.append("b", {"n": 2})
+
+
+def test_redact_scrubs_secrets_held_in_json_keys(tmp_path) -> None:
+    detail = {
+        "password": "hunter2",
+        "token": "ghp_shortvalue",
+        "api_key": "sk-yyy",
+        "user": "bob",
+    }
+    text = redact(json.dumps(detail))
+    assert "hunter2" not in text
+    assert "ghp_shortvalue" not in text
+    assert "sk-yyy" not in text
+    chain = AuditChain(tmp_path / "audit.jsonl")
+    chain.append("login_attempt", detail)
+    written = (tmp_path / "audit.jsonl").read_text(encoding="utf-8")
+    assert "hunter2" not in written
+    assert "sk-yyy" not in written
+    assert "bob" in written

@@ -51,10 +51,16 @@ class PolicyDecision:
 
 _SEPARATOR = r"(^|[._\-/ ])"
 
+# A stem may carry a plural or verb inflection before the next separator:
+# read_cookies, extract_credentials, submitPayment, typed_password.
+_SUFFIX = r"(?:s|es|ed|d|ing)?"
+
 
 def _names(*words: str) -> re.Pattern[str]:
     body = "|".join(words)
-    return re.compile(_SEPARATOR + f"({body})" + r"([._\-/ ]|$)", re.IGNORECASE)
+    return re.compile(
+        _SEPARATOR + f"({body})" + _SUFFIX + r"([._\-/ ]|$)", re.IGNORECASE
+    )
 
 
 # Refused outright: acting on credential material, defeating a bot/abuse
@@ -65,7 +71,15 @@ _BLOCKED = _names(
     "passkey",
     "credential",
     "cookie",
+    "token",
     "session_token",
+    "refresh_token",
+    "access_key",
+    "private_key",
+    "secret",
+    "secret_key",
+    "api_key",
+    "apikey",
     "captcha",
     "otp",
     "totp",
@@ -142,7 +156,10 @@ _ALLOWED = _names(
 
 
 def _normalise(action: str) -> str:
-    return re.sub(r"[\s]+", "_", str(action or "").strip().lower())
+    # Split camelCase first so readCookies becomes read_cookies; without this a
+    # glued word defeats every stem match and falls through to the allowed set.
+    text = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(action or "").strip())
+    return re.sub(r"[\s]+", "_", text).lower()
 
 
 def classify_browser_action(action: str) -> PolicyDecision:
@@ -183,8 +200,15 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
     (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9\-._~+/]{12,}=*"), r"\1 [REDACTED_TOKEN]"),
     (
-        re.compile(r"(?i)\b(password|passwd|secret|token|api[_-]?key)\s*[=:]\s*\S+"),
-        r"\1=[REDACTED]",
+        # Matches both `token=value` and the JSON shape `"token": "value"`,
+        # where a quote sits between the key and the colon.
+        re.compile(
+            r'(?P<q>["\']?)\b(password|passwd|pwd|secret|token|api[_-]?key|apikey'
+            r'|access[_-]?key|refresh[_-]?token|private[_-]?key)(?P=q)'
+            r'\s*[=:]\s*(?P<value>"[^"]*"|\'[^\']*\'|\S+)',
+            re.IGNORECASE,
+        ),
+        r"\g<q>\2\g<q>: [REDACTED]",
     ),
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
      "[REDACTED_PRIVATE_KEY]"),
@@ -217,15 +241,15 @@ class AuditChain:
             return _GENESIS
         last = ""
         with self.path.open(encoding="utf-8") as handle:
-            for last in handle:
-                if last.strip():
-                    break
-            else:
-                return _GENESIS
+            for line in handle:
+                if line.strip():
+                    last = line
+        if not last:
+            return _GENESIS
         try:
             return str(json.loads(last)["hash"])
-        except (KeyError, ValueError):
-            return _GENESIS
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"audit chain tail is unreadable: {self.path}") from exc
 
     def append(self, event: str, detail: Any) -> dict[str, Any]:
         entry: dict[str, Any] = {
