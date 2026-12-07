@@ -60,7 +60,8 @@ class N8NIntelligenceStore:
                 return True, 1
             count = int(row["repeat_count"]) + 1
             connection.execute(
-                "UPDATE n8n_events SET repeat_count=?, last_seen=CAST(strftime('%s','now') AS REAL) WHERE event_id=?",
+                "UPDATE n8n_events SET repeat_count=?, "
+                "last_seen=CAST(strftime('%s','now') AS REAL) WHERE event_id=?",
                 (count, event.event_id),
             )
             connection.commit()
