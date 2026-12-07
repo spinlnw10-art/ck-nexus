@@ -151,6 +151,23 @@ def test_missing_license_is_rejected(tmp_path: Path) -> None:
         PackManifest.from_mapping(raw, origin=Path("pack.json"))
 
 
+@pytest.mark.parametrize(
+    "section,mutation",
+    [
+        ("source", {"extra": "ignored-by-current-validator"}),
+        ("source", {"repo": "https://example.org/project"}),
+        ("provides", {"permissions": ["admin"]}),
+    ],
+)
+def test_nested_manifest_properties_match_schema_contract(
+    tmp_path: Path, section: str, mutation: dict
+) -> None:
+    raw = make_pack(tmp_path)
+    raw[section].update(mutation)
+    with pytest.raises(PackManifestError):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
+
+
 def test_scanner_blocks_pack_when_runtime_is_older_than_requires(tmp_path: Path) -> None:
     write_pack(tmp_path, make_pack(tmp_path, requires={"ck_nexus": ">=0.3.0"}))
     blocked = PackScanner("0.2.0").scan(tmp_path / "packs")
