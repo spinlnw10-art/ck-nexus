@@ -9,6 +9,19 @@ from pathlib import Path
 
 from .models import N8NExecutionEvent
 
+EVENTS_TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS n8n_events (
+        event_id TEXT PRIMARY KEY,
+        execution_id TEXT NOT NULL,
+        event_json TEXT NOT NULL,
+        repeat_count INTEGER NOT NULL DEFAULT 1,
+        first_seen REAL NOT NULL DEFAULT (CAST(strftime('%s','now') AS REAL)),
+        last_seen REAL NOT NULL DEFAULT (CAST(strftime('%s','now') AS REAL))
+    )
+"""
+
+LEGACY_TIMESTAMP_MARKER = "unixepoch"
+
 
 class N8NIntelligenceStore:
     def __init__(self, database: str | Path) -> None:
@@ -20,21 +33,38 @@ class N8NIntelligenceStore:
         with closing(self._connect()) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS n8n_events (
-                    event_id TEXT PRIMARY KEY,
-                    execution_id TEXT NOT NULL,
-                    event_json TEXT NOT NULL,
-                    repeat_count INTEGER NOT NULL DEFAULT 1,
-                    first_seen REAL NOT NULL DEFAULT (CAST(strftime('%s','now') AS REAL)),
-                    last_seen REAL NOT NULL DEFAULT (CAST(strftime('%s','now') AS REAL))
-                );
+                f"""
+                {EVENTS_TABLE_DDL};
                 CREATE TABLE IF NOT EXISTS n8n_checkpoint (
                     id INTEGER PRIMARY KEY CHECK (id = 1),
                     value TEXT
                 );
                 """
             )
+            self._migrate_events_table(connection)
+
+    def _migrate_events_table(self, connection: sqlite3.Connection) -> None:
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='n8n_events'"
+        ).fetchone()
+        if row is None or LEGACY_TIMESTAMP_MARKER not in (row["sql"] or "").lower():
+            return
+        connection.executescript(
+            f"""
+            BEGIN IMMEDIATE;
+            ALTER TABLE n8n_events RENAME TO n8n_events_legacy;
+            {EVENTS_TABLE_DDL};
+            INSERT INTO n8n_events(
+                event_id,execution_id,event_json,repeat_count,first_seen,last_seen
+            )
+                SELECT event_id,execution_id,event_json,repeat_count,
+                       CAST(COALESCE(first_seen, strftime('%s','now')) AS REAL),
+                       CAST(COALESCE(last_seen, strftime('%s','now')) AS REAL)
+                FROM n8n_events_legacy;
+            DROP TABLE n8n_events_legacy;
+            COMMIT;
+            """
+        )
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database, timeout=10, isolation_level=None)

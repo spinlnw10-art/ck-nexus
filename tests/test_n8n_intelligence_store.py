@@ -40,3 +40,36 @@ def test_checkpoint_round_trip(tmp_path: Path):
     assert store.checkpoint() is None
     store.set_checkpoint("cursor-1")
     assert store.checkpoint() == "cursor-1"
+
+
+def test_legacy_unixepoch_schema_is_migrated(tmp_path: Path):
+    database = tmp_path / "legacy.db"
+    with sqlite3.connect(database) as connection:
+        connection.executescript(
+            """
+            CREATE TABLE n8n_events (
+                event_id TEXT PRIMARY KEY,
+                execution_id TEXT NOT NULL,
+                event_json TEXT NOT NULL,
+                repeat_count INTEGER NOT NULL DEFAULT 1,
+                first_seen REAL NOT NULL DEFAULT (unixepoch('now')),
+                last_seen REAL NOT NULL DEFAULT (unixepoch('now'))
+            );
+            INSERT INTO n8n_events(
+                event_id,execution_id,event_json,repeat_count,first_seen,last_seen
+            ) VALUES('legacy','exec-legacy','{}',4,111.0,222.0);
+            """
+        )
+
+    store = N8NIntelligenceStore(database)
+
+    with sqlite3.connect(database) as connection:
+        schema = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE name='n8n_events'"
+        ).fetchone()[0]
+        preserved = connection.execute(
+            "SELECT repeat_count,first_seen,last_seen FROM n8n_events WHERE event_id='legacy'"
+        ).fetchone()
+    assert "unixepoch" not in schema.lower()
+    assert preserved == (4, 111.0, 222.0)
+    assert store.record_event(make_event("fresh")) == (True, 1)
