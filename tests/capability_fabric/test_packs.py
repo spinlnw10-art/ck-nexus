@@ -181,3 +181,24 @@ def test_scanner_ignores_stray_files_and_dirs_without_manifest(tmp_path: Path) -
     (tmp_path / "packs" / "not-a-pack").mkdir()
     (tmp_path / "packs" / "README.md").write_text("hello", encoding="utf-8")
     assert PackScanner("0.2.0").scan(tmp_path / "packs") == []
+
+
+def test_missing_provides_is_rejected_as_manifest_error(tmp_path: Path) -> None:
+    raw = make_pack(tmp_path)
+    del raw["provides"]
+    with pytest.raises(PackManifestError, match="provides is missing"):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
+
+
+def test_null_provides_is_rejected_as_manifest_error(tmp_path: Path) -> None:
+    raw = make_pack(tmp_path)
+    raw["provides"] = None
+    with pytest.raises(PackManifestError, match="provides has the wrong type"):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))
+
+
+def test_repo_slug_with_trailing_newline_is_rejected(tmp_path: Path) -> None:
+    raw = make_pack(tmp_path)
+    raw["source"]["repo"] = "owner/repo\n"
+    with pytest.raises(PackManifestError, match="owner/repository"):
+        PackManifest.from_mapping(raw, origin=Path("pack.json"))

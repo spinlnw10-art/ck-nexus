@@ -93,14 +93,14 @@ class PackManifest:
             raise PackManifestError(
                 f"{origin}: unsupported source keys {sorted(unknown_source)}"
             )
-        if not REPO_RE.match(repo):
+        if not REPO_RE.fullmatch(repo):
             raise PackManifestError(f"{origin}: source.repo must be owner/repository")
-        if not COMMIT_RE.match(commit):
+        if not COMMIT_RE.fullmatch(commit):
             raise PackManifestError(f"{origin}: source.commit is not a git SHA")
         if not license_name.strip():
             raise PackManifestError(f"{origin}: source.license must be declared")
 
-        provides_raw = raw["provides"]
+        provides_raw = need("provides", dict)
         unknown_provides = set(provides_raw) - set(PROVIDE_KINDS)
         if unknown_provides:
             raise PackManifestError(
