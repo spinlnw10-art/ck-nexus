@@ -1,3 +1,4 @@
+import sqlite3
 from pathlib import Path
 
 from creator_app.n8n_intelligence.models import N8NExecutionEvent
@@ -26,6 +27,12 @@ def test_store_deduplicates_and_counts_repeats(tmp_path: Path):
     assert first == (True, 1)
     assert second == (False, 2)
     assert (tmp_path / "events.db").stat().st_mode & 0o777 == 0o600
+    with sqlite3.connect(store.database) as connection:
+        first_seen, last_seen = connection.execute(
+            "SELECT first_seen, last_seen FROM n8n_events WHERE event_id=?", ("e1",)
+        ).fetchone()
+    assert first_seen is not None and last_seen is not None
+    assert float(last_seen) >= float(first_seen)
 
 
 def test_checkpoint_round_trip(tmp_path: Path):
