@@ -27,7 +27,7 @@ def health_url(host: str, port: int, path: str = "/health/ready") -> str:
 
 def process_is_running(pid: int) -> bool:
     """Return false for missing or zombie processes on supported Unix hosts."""
-    if pid <= 0:
+    if isinstance(pid, bool) or not isinstance(pid, int) or not 0 < pid < 2**22:
         return False
     try:
         os.kill(pid, 0)
@@ -36,7 +36,7 @@ def process_is_running(pid: int) -> bool:
     except PermissionError:
         return True
 
-    proc_stat = Path(f"/proc/{pid}/stat")
+    proc_stat = Path("/proc") / str(int(pid)) / "stat"
     try:
         fields_after_name = proc_stat.read_text(encoding="utf-8").rsplit(")", 1)[1].strip()
         state = fields_after_name.split(maxsplit=1)[0]
