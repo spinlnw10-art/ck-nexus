@@ -304,6 +304,18 @@ def build_provider_router(settings: Settings, broker: CredentialBroker) -> Provi
         )
         paid_provider_names.append("groq")
 
+    if allow_paid and settings.provider_allow_cloud:
+        providers.append(
+            OpenAIProviderAdapter(
+                broker,
+                model=settings.openai_model,
+                timeout_seconds=settings.provider_timeout_seconds,
+            )
+        )
+        paid_provider_names.append("openai")
+
+    # Claude is registered last so it never takes traffic that an earlier paid
+    # provider already serves. It needs the two paid opt-ins and its own key.
     if (
         os.environ.get("ANTHROPIC_API_KEY", "").strip()
         and allow_paid
@@ -316,16 +328,6 @@ def build_provider_router(settings: Settings, broker: CredentialBroker) -> Provi
             )
         )
         paid_provider_names.append("claude")
-
-    if allow_paid and settings.provider_allow_cloud:
-        providers.append(
-            OpenAIProviderAdapter(
-                broker,
-                model=settings.openai_model,
-                timeout_seconds=settings.provider_timeout_seconds,
-            )
-        )
-        paid_provider_names.append("openai")
 
     # No hosted route is reachable unless both paid opt-ins admitted it.
     allow_cloud = bool(paid_provider_names)

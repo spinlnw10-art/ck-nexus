@@ -5,12 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from creator_app.config import Settings
 from creator_app.credential_broker import CredentialBroker, CredentialId
 from creator_app.providers import (
     ClaudeProviderAdapter,
     OllamaProviderAdapter,
     OpenAIProviderAdapter,
     UnsafeLocalProviderUrl,
+    build_provider_router,
     validate_loopback_base_url,
 )
 
@@ -135,11 +137,13 @@ async def test_claude_invoke_sends_the_messages_api_request(monkeypatch) -> None
     assert captured["headers"]["x-api-key"] == "test-key"
 
 
-def test_claude_is_unavailable_and_refuses_without_a_key(monkeypatch) -> None:
+async def test_claude_is_unavailable_and_refuses_without_a_key(monkeypatch) -> None:
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     adapter = ClaudeProviderAdapter()
 
     assert adapter.is_available() is False
+    with pytest.raises(RuntimeError, match="not configured"):
+        await adapter.invoke("hello")
 
 
 async def test_claude_rejects_an_empty_text_response(monkeypatch) -> None:
@@ -148,3 +152,57 @@ async def test_claude_rejects_an_empty_text_response(monkeypatch) -> None:
 
     with pytest.raises(RuntimeError, match="did not contain text"):
         await adapter.invoke("hello")
+
+
+def _paid_settings() -> Settings:
+    return Settings(mock_ai=False, ollama_enabled=False, provider_allow_cloud=True)
+
+
+def _provider_names(monkeypatch, **env: str) -> list[str]:
+    for name in ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CKNEXUS_PROVIDER_ALLOW_PAID", "true")
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    router = build_provider_router(
+        _paid_settings(),
+        CredentialBroker(environment={CredentialId.OPENAI_API_KEY: "sk-test"}),
+    )
+    return [provider.name for provider in router._providers]
+
+
+def test_claude_is_registered_last_behind_both_paid_opt_ins(monkeypatch) -> None:
+    assert _provider_names(monkeypatch, ANTHROPIC_API_KEY="anthropic-test") == [
+        "openai",
+        "claude",
+    ]
+
+
+def test_claude_is_skipped_without_its_key(monkeypatch) -> None:
+    assert "claude" not in _provider_names(monkeypatch)
+
+
+def test_claude_is_skipped_when_paid_routing_is_off(monkeypatch) -> None:
+    for name in ("GEMINI_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test")
+    monkeypatch.delenv("CKNEXUS_PROVIDER_ALLOW_PAID", raising=False)
+    router = build_provider_router(
+        _paid_settings(),
+        CredentialBroker(environment={CredentialId.OPENAI_API_KEY: "sk-test"}),
+    )
+
+    assert "claude" not in [provider.name for provider in router._providers]
+
+
+def test_claude_is_skipped_when_cloud_routing_is_off(monkeypatch) -> None:
+    for name in ("GEMINI_API_KEY", "GROQ_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "anthropic-test")
+    monkeypatch.setenv("CKNEXUS_PROVIDER_ALLOW_PAID", "true")
+    router = build_provider_router(
+        Settings(mock_ai=False, ollama_enabled=False, provider_allow_cloud=False),
+        CredentialBroker(environment={CredentialId.OPENAI_API_KEY: "sk-test"}),
+    )
+
+    assert "claude" not in [provider.name for provider in router._providers]
