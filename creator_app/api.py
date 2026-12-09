@@ -277,6 +277,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         return connector_fabric
 
+    def _token_matches(supplied: str | None, expected: str) -> bool:
+        """Compare tokens in constant time, and accept non-ASCII input safely.
+
+        ``hmac.compare_digest`` raises ``TypeError`` for str arguments with non-ASCII
+        characters, so both sides are encoded first and any encoding error is a mismatch.
+        """
+        if not supplied or not expected:
+            return False
+        try:
+            return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+        except (UnicodeError, TypeError):
+            return False
+
     @app.middleware("http")
     async def enforce_public_beta_boundary(request: Request, call_next):
         """Expose only the feedback surface and health probes in staging/production."""
@@ -321,7 +334,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         },
                         headers=security_headers,
                     )
-                if not supplied or not hmac.compare_digest(supplied, expected):
+                if not _token_matches(supplied, expected):
                     client_key = request.client.host if request.client else "unknown"
                     retry_after = access_auth_limiter.check(client_key)
                     if retry_after:
@@ -449,7 +462,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
         supplied = (x_ck_nexus_webhook_token or "").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
+        if not _token_matches(supplied, expected):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
@@ -680,7 +693,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         supplied = ""
         if authorization and authorization.startswith("Bearer "):
             supplied = authorization.removeprefix("Bearer ").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
+        if not _token_matches(supplied, expected):
             raise HTTPException(status_code=401, detail={"error": "UNAUTHORIZED"})
 
     @app.post("/api/public-feedback", status_code=202)
