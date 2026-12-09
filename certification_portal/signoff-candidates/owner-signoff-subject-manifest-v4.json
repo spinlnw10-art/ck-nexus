@@ -65,12 +65,12 @@
     {
       "normalization": "none",
       "path": "tests/test_n8n_auto_gitops.py",
-      "sha256": "bb587a393f8b4fcfb8c4eed233399ac39927e5a7740f8ce81ae310c4f972d4ad",
-      "size": 6276
+      "sha256": "6debeb38101d75f5434277ca6fc9692aa4e9fab30807bcd9969c057fa463c8ff",
+      "size": 6275
     }
   ],
   "hash_method": "SHA-256 over canonical JSON of subject, profile_id, branch, base_commit and exact file path/size/SHA-256 list; candidate only; no owner signature",
   "profile_id": "CKNEXUS-CORE-v0.1-demo",
   "subject": "CK-NEXUS PR #373 certification portal and policy-document scope only; exactly 11 listed files; excludes other PR files, full repository and production runtime; unsigned; no release, merge or deployment authorization",
-  "subject_sha256": "e64016a5f9f07774d9e68681cc1261f5c7689dee2d3a028a6b29d459ed5dd760"
+  "subject_sha256": "8fceab06bbcf4eea82c9cad267ca69efc7696f2bbcfef49b0a03459f7aef713a"
 }

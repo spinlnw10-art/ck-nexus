@@ -21,18 +21,26 @@ if [ ! -x .venv/bin/python ]; then
   fi
 fi
 
+IS_TERMUX=$(.venv/bin/python -c 'from creator_app.platform_support import is_termux; print("yes" if is_termux() else "no")')
+
 if [ -n "$UV_BIN" ]; then
-  PLATFORM=$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_platform().lower())')
-  case "$PLATFORM" in
-    *android*)
-      log "Android detected; syncing base runtime dependencies and preserving installed extras"
-      "$UV_BIN" sync --inexact --frozen
-      ;;
-    *)
-      log "Reconciling all locked project extras and development dependencies with uv"
-      "$UV_BIN" sync --all-extras --dev --frozen
-      ;;
-  esac
+  if [ "$IS_TERMUX" = "yes" ]; then
+    log "Termux detected; syncing the base runtime without unsupported native packages"
+    "$UV_BIN" sync --inexact --frozen \
+      --no-install-package cryptography \
+      --no-install-package cffi \
+      --no-install-package asyncpg \
+      --no-install-package uvloop \
+      --no-install-package httptools \
+      --no-install-package watchfiles
+  else
+    log "Reconciling all locked project extras and development dependencies with uv"
+    "$UV_BIN" sync --all-extras --dev --frozen
+  fi
+elif [ "$IS_TERMUX" = "yes" ]; then
+  log "ERROR: Termux startup requires uv to avoid compiling unsupported native crypto wheels." >&2
+  log "Install uv in Termux, then run ./start_unified.sh again." >&2
+  exit 1
 elif .venv/bin/python -m pip --version >/dev/null 2>&1; then
   log "uv not found; installing the editable project and dev extra with pip"
   .venv/bin/python -m pip install -e ".[dev]"

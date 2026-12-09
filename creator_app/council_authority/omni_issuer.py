@@ -9,9 +9,7 @@ import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
-
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from typing import Protocol
 
 from creator_app.agnes.execution.omni import (
     AgentIdentity,
@@ -23,6 +21,30 @@ from creator_app.agnes.execution.omni import (
 )
 from creator_app.agnes.execution.omni_provider import execution_binding_sha256
 from creator_app.agnes.execution.request import SkillExecutionRequest
+
+
+class OmniCryptoUnavailable(RuntimeError):
+    """Raised when an Ed25519 operation is requested without cryptography installed."""
+
+
+def _invalid_signature_type():
+    try:
+        from cryptography.exceptions import InvalidSignature
+    except (ImportError, OSError) as exc:
+        raise OmniCryptoUnavailable(
+            "Ed25519 OMNI authority requires the optional cryptography package."
+        ) from exc
+    return InvalidSignature
+
+
+class Ed25519PublicKeyLike(Protocol):
+    def verify(self, signature: bytes, data: bytes) -> None: ...
+
+
+class Ed25519PrivateKeyLike(Protocol):
+    def sign(self, data: bytes) -> bytes: ...
+
+    def public_key(self) -> Ed25519PublicKeyLike: ...
 
 
 class OmniIssuanceDenied(PermissionError):
@@ -163,7 +185,7 @@ class Ed25519OmniIssuer:
     def __init__(
         self,
         *,
-        private_key: Ed25519PrivateKey,
+        private_key: Ed25519PrivateKeyLike,
         store: SQLiteOmniIssuerStore,
         issuer_id: str,
         agent_id: str,
@@ -261,6 +283,7 @@ class Ed25519OmniIssuer:
     def verify_context_proof(
         self, request: SkillExecutionRequest, context: OMNIExecutionContext
     ) -> bool:
+        invalid_signature = _invalid_signature_type()
         try:
             body, sig = context.proof.split(".", 1)
             claims = json.loads(_unb64(body))
@@ -276,7 +299,7 @@ class Ed25519OmniIssuer:
                 and int(claims.get("iat", 0)) <= now + 5
                 and context.identity.issuer == self.issuer_id
             )
-        except (ValueError, TypeError, KeyError, InvalidSignature, json.JSONDecodeError):
+        except (ValueError, TypeError, KeyError, invalid_signature, json.JSONDecodeError):
             return False
 
     def verify_evidence(
@@ -304,10 +327,11 @@ class Ed25519OmniIssuer:
 class Ed25519OmniProofVerifier:
     """AGNES-side proof verifier; holds only the public key."""
 
-    def __init__(self, public_key: Ed25519PublicKey, *, issuer_id: str) -> None:
+    def __init__(self, public_key: Ed25519PublicKeyLike, *, issuer_id: str) -> None:
         self.public_key, self.issuer_id = public_key, issuer_id
 
     def verify(self, request: SkillExecutionRequest, context: OMNIExecutionContext) -> bool:
+        invalid_signature = _invalid_signature_type()
         try:
             body, sig = context.proof.split(".", 1)
             claims = json.loads(_unb64(body))
@@ -321,5 +345,5 @@ class Ed25519OmniProofVerifier:
                 and claims.get("binding_sha256") == execution_binding_sha256(request, context)
                 and int(claims.get("exp", 0)) > int(time.time())
             )
-        except (ValueError, TypeError, KeyError, InvalidSignature, json.JSONDecodeError):
+        except (ValueError, TypeError, KeyError, invalid_signature, json.JSONDecodeError):
             return False

@@ -9,8 +9,6 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-
 from creator_app.agnes.execution.omni import (
     AgentIdentity,
     CapabilityLease,
@@ -32,6 +30,7 @@ from creator_app.council_authority.identity import IdentityError, IdentityVerifi
 from creator_app.council_authority.omni_issuer import (
     Ed25519OmniIssuer,
     Ed25519OmniProofVerifier,
+    Ed25519PublicKeyLike,
 )
 from creator_app.http_transport import (
     open_direct_request as _open_request,
@@ -348,7 +347,7 @@ class HttpIndependentOmniAuthority(IndependentOmniAuthority):
         base_url: str,
         *,
         service_token: str,
-        public_key: Ed25519PublicKey,
+        public_key: Ed25519PublicKeyLike,
         issuer_id: str,
         timeout_seconds: float = 2.0,
     ):
