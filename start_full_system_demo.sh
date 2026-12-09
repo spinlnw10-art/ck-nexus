@@ -16,4 +16,5 @@ else
   printf 'GitHub: not configured (set GITHUB_TOKEN and optional GITHUB_REPO)\n'
 fi
 printf '\n'
-exec uvicorn main:app --host 0.0.0.0 --port "$PORT"
+export CKNEXUS_HOST="${CKNEXUS_HOST:-127.0.0.1}"
+exec uvicorn main:app --host "$CKNEXUS_HOST" --port "$PORT"
