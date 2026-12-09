@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from urllib.error import URLError
 
-from scripts.wait_for_health import health_url, wait_for_health
+from scripts.wait_for_health import direct_opener, health_url, wait_for_health
 
 
 class FakeResponse:
@@ -27,7 +27,25 @@ class FakeResponse:
 
 def test_health_url_uses_loopback_for_wildcard_bind() -> None:
     assert health_url("0.0.0.0", 8123) == "http://127.0.0.1:8123/health/ready"
-    assert health_url("::", 8123) == "http://127.0.0.1:8123/health/ready"
+
+
+def test_health_url_probes_ipv6_wildcard_over_ipv6() -> None:
+    assert health_url("::", 8123) == "http://[::1]:8123/health/ready"
+
+
+def test_direct_opener_does_not_route_loopback_through_a_proxy(monkeypatch) -> None:
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.invalid:3128")
+    monkeypatch.setenv("http_proxy", "http://proxy.invalid:3128")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    proxies = [
+        handler.proxies
+        for handler in direct_opener().handlers
+        if type(handler).__name__ == "ProxyHandler"
+    ]
+
+    assert all(not handler_proxies for handler_proxies in proxies)
 
 
 def test_health_url_brackets_ipv6_host() -> None:

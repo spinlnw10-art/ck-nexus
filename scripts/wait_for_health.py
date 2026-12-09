@@ -11,18 +11,26 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 
 def health_url(host: str, port: int, path: str = "/health/ready") -> str:
     host = host.strip()
-    if host in {"", "0.0.0.0", "::"}:
+    if host in {"", "0.0.0.0"}:
         host = "127.0.0.1"
+    elif host == "::":
+        # An IPv6 wildcard bind is only reachable over IPv6, so probe the IPv6 loopback.
+        host = "::1"
     if ":" in host and not host.startswith("["):
         host = f"[{host}]"
     if not path.startswith("/"):
         path = f"/{path}"
     return f"http://{host}:{port}{path}"
+
+
+def direct_opener():
+    """Return an opener that never sends the loopback probe through an HTTP proxy."""
+    return build_opener(ProxyHandler({}))
 
 
 def process_is_running(pid: int) -> bool:
@@ -140,7 +148,9 @@ def main() -> int:
 
     url = health_url(args.host, args.port, args.path)
     print(f"[CK-NEXUS] Waiting for readiness at {url} (timeout={args.timeout:g}s)", flush=True)
-    ready, detail = wait_for_health(url, timeout=args.timeout, process_pid=args.pid)
+    ready, detail = wait_for_health(
+        url, timeout=args.timeout, process_pid=args.pid, opener=direct_opener()
+    )
     if ready:
         print(f"[CK-NEXUS] Runtime is READY: {detail}", flush=True)
         return 0
