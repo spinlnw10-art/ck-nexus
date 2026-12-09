@@ -6,8 +6,8 @@
   "files": [
     {
       "path": "RELEASE_STATUS.md",
-      "size": 12598,
-      "sha256": "bfc2f5fca1b68c3621cd1b14e2afbb648b6df5e283f971067735e01faef6ee8a",
+      "size": 23965,
+      "sha256": "58115cea315364ad415a2dd7f45d09fb9e14cf2fd944eb9d4fdd91d361a08f89",
       "normalization": "none"
     },
     {
@@ -71,6 +71,6 @@
       "normalization": "none"
     }
   ],
-  "subject_sha256": "8a6e5f8c96bbde44d02593e33c908f78e81016fddaf93e90f295def71307f478",
+  "subject_sha256": "e64016a5f9f07774d9e68681cc1261f5c7689dee2d3a028a6b29d459ed5dd760",
   "hash_method": "SHA-256 over canonical JSON of subject, profile_id, branch, base_commit and exact file path/size/SHA-256 list; candidate only; no owner signature"
 }
