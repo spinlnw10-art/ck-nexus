@@ -126,8 +126,10 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                 result["status"] = "review_required"
                 result["testzip_error"] = "encrypted_entries_not_verified"
             else:
-                names = [info.filename for info in infos]
-                duplicates = sorted({name for name in names if names.count(name) > 1})
+                name_counts = Counter(info.filename for info in infos)
+                duplicates = sorted(
+                    name for name, count in name_counts.items() if count > 1
+                )
                 actual_bytes = 0
                 if duplicates:
                     result["duplicate_entries"] = duplicates[:20]
