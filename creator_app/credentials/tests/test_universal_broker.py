@@ -59,7 +59,9 @@ def test_fail_closed_when_no_credentials(monkeypatch: pytest.MonkeyPatch) -> Non
         "CKNEXUS_LLM_KEYS",
         "MODEL_STUDIO_API_KEY",
         "MODEL_STUDIO_BASE_URL",
+        "DASHSCOPE_BASE_URL",
         "MODEL_STUDIO_MODEL",
+        "QWEN_MODEL",
         *(f"MODEL_STUDIO_API_KEY_{index}" for index in range(1, 10)),
     )
     for name in provider_keys:

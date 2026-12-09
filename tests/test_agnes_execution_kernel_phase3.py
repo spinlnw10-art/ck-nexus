@@ -58,11 +58,9 @@ async def test_hardened_runner_enables_no_new_privs_and_seccomp(tmp_path: Path):
     ws = manager.open("seccomp-ws", BASELINE)
     runner = HardenedLinuxNamespaceRunner(policy)
     health = await runner.health()
-    if not health["ready"]:
-        pytest.skip(
-            "host does not provide the Linux namespace/chroot capabilities required by this test"
-        )
-    assert health["ready"] is True
+    if not health["ready"] and os.environ.get("CKNEXUS_ALLOW_SANDBOX_SKIP") == "1":
+        pytest.skip("explicitly opted out: host lacks namespace/chroot capabilities")
+    assert health["ready"] is True, health.get("reason")
     assert health["seccomp"] == "enabled_deny_dangerous_syscalls"
     result = await runner.run(
         workspace=ws.path,

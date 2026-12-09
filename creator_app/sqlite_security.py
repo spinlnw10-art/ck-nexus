@@ -196,11 +196,14 @@ def connect_sqlite_database(
                 # SQLite may legitimately remove a journal after recovery.
                 continue
             opened = os.fstat(fd)
-            if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (
-                opened.st_dev,
-                opened.st_ino,
-            ):
+            if not stat.S_ISREG(current.st_mode) or current.st_uid != os.geteuid():
                 raise OSError("SQLite database or sidecar path changed while connecting")
+            if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                if checked_path == database:
+                    raise OSError("SQLite database or sidecar path changed while connecting")
+                # SQLite may rotate a journal, WAL or SHM file during connect.
+                # The replacement was just checked for type and owner above.
+                continue
         return connection
     except BaseException:
         if connection is not None:
