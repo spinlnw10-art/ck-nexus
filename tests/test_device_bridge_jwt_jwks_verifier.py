@@ -3,14 +3,13 @@ from __future__ import annotations
 import time
 
 import httpx
-import jwt
 import pytest
-
-pytest.importorskip("cryptography")
-pytest.importorskip("jwt")
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from creator_app.device_bridge.jwt_jwks_verifier import JwtJwksTokenVerifier, JwtJwksVerifierConfig
+
+pytest.importorskip("cryptography")
+jwt = pytest.importorskip("jwt")
 
 
 @pytest.fixture

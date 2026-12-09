@@ -62,7 +62,6 @@ def _repo(tmp_path: Path) -> tuple[Path, str]:
     return repo, result.stdout.decode().strip()
 
 
-@skip_on_termux
 def test_verifier_checks_exact_source_applicability(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
