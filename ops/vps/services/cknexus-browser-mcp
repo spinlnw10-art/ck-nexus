@@ -4,10 +4,13 @@
 from __future__ import annotations
 
 import ipaddress
-import re
+import os
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.parse import urlsplit
 
 HELPER = "/usr/local/bin/cknexus-browser"
@@ -19,9 +22,6 @@ ALLOWED_HOSTS = {
     "commodity-reveal-flexible-catalog.trycloudflare.com",
 }
 ACTIONS = {"status", "open", "text", "title", "url", "screenshot"}
-SCREENSHOT_PATH_PATTERN = re.compile(
-    re.escape(tempfile.gettempdir()) + r"/cknexus-browser-mcp-[0-9]+\.png"
-)
 
 
 def valid_url(value: str) -> bool:
@@ -44,54 +44,98 @@ def valid_url(value: str) -> bool:
         return False
 
 
-def main() -> int:
-    if len(sys.argv) != 2 or sys.argv[1] not in ACTIONS:
-        print("Denied browser action.", file=sys.stderr)
-        return 2
-    requested_action = sys.argv[1]
-    if requested_action == "status":
-        action = "status"
-    elif requested_action == "open":
-        action = "open"
-    elif requested_action == "text":
-        action = "text"
-    elif requested_action == "title":
-        action = "title"
-    elif requested_action == "url":
-        action = "url"
-    elif requested_action == "screenshot":
-        action = "screenshot"
-    else:
-        print("Denied browser action.", file=sys.stderr)
-        return 2
-    helper_args = [HELPER, action]
-    input_value = None
-    if action in {"open", "screenshot"}:
-        input_value = sys.stdin.readline(2049)
-        if not input_value.endswith("\n"):
-            print("Invalid browser input.", file=sys.stderr)
-            return 2
-        value = input_value[:-1]
-        if action == "open" and not valid_url(value):
-            print("Denied URL.", file=sys.stderr)
-            return 2
-        if action == "screenshot" and not SCREENSHOT_PATH_PATTERN.fullmatch(value):
-            print("Denied screenshot path.", file=sys.stderr)
-            return 2
+def cleanup_screenshot_artifacts(caller_uid: int) -> None:
+    """Keep at most 10 caller-owned screenshots for 24 hours."""
+    artifacts = []
     try:
-        result = subprocess.run(
-            helper_args,
-            input=input_value,
-            capture_output=True,
-            text=True,
-            timeout=32,
-            check=False,
-            shell=False,
-            close_fds=True,
-        )
+        entries = os.scandir(tempfile.gettempdir())
+    except OSError:
+        return
+    with entries:
+        for entry in entries:
+            if not entry.name.startswith("cknexus-browser-"):
+                continue
+            try:
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                directory = entry.stat(follow_symlinks=False)
+                if directory.st_uid != caller_uid:
+                    continue
+                contents = os.listdir(entry.path)
+                if contents != ["screenshot.png"]:
+                    continue
+                screenshot = os.stat(
+                    os.path.join(entry.path, "screenshot.png"), follow_symlinks=False
+                )
+                if not stat.S_ISREG(screenshot.st_mode) or screenshot.st_uid != caller_uid:
+                    continue
+                artifacts.append((directory.st_mtime, entry.path))
+            except OSError:
+                continue
+
+    artifacts.sort(reverse=True)
+    cutoff = time.time() - 24 * 60 * 60
+    for index, (modified, path) in enumerate(artifacts):
+        if modified < cutoff or index >= 10:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] not in ACTIONS:
+        print("Denied browser action.", file=sys.stderr)
+        return 2
+    action = sys.argv[1]
+    expected = 3 if action == "open" else 2
+    if len(sys.argv) != expected:
+        print("Invalid browser arguments.", file=sys.stderr)
+        return 2
+    if action == "open" and not valid_url(sys.argv[2]):
+        print("Denied URL.", file=sys.stderr)
+        return 2
+
+    args = [HELPER, action]
+    screenshot_dir = None
+    screenshot_path = None
+    caller_uid = None
+    caller_gid = None
+    if action == "open":
+        args.append(sys.argv[2])
+    elif action == "screenshot":
+        try:
+            caller_uid = int(os.environ["SUDO_UID"])
+            caller_gid = int(os.environ["SUDO_GID"])
+            if caller_uid < 1 or caller_gid < 1:
+                raise ValueError("invalid caller identity")
+        except (KeyError, ValueError):
+            print("Screenshot requires an authenticated sudo caller.", file=sys.stderr)
+            return 2
+        cleanup_screenshot_artifacts(caller_uid)
+        screenshot_dir = tempfile.mkdtemp(prefix="cknexus-browser-")
+        os.chmod(screenshot_dir, 0o700)
+        screenshot_path = os.path.join(screenshot_dir, "screenshot.png")
+        args.append(screenshot_path)
+
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=32, check=False)
     except (OSError, subprocess.TimeoutExpired):
+        if screenshot_dir:
+            shutil.rmtree(screenshot_dir, ignore_errors=True)
         print("Browser helper unavailable or timed out.", file=sys.stderr)
         return 3
+
+    if action == "screenshot":
+        if result.returncode == 0 and screenshot_dir and screenshot_path:
+            if not os.path.isfile(screenshot_path) or os.path.islink(screenshot_path):
+                shutil.rmtree(screenshot_dir, ignore_errors=True)
+                print("Browser screenshot output is invalid.", file=sys.stderr)
+                return 3
+            os.chown(screenshot_path, caller_uid, caller_gid)
+            os.chmod(screenshot_path, 0o600)
+            os.chown(screenshot_dir, caller_uid, caller_gid)
+            os.chmod(screenshot_dir, 0o700)
+        elif screenshot_dir:
+            shutil.rmtree(screenshot_dir, ignore_errors=True)
+
     if result.stdout:
         print(result.stdout[:14000], end="" if result.stdout.endswith("\n") else "\n")
     if result.returncode and result.stderr:
