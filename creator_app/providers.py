@@ -70,12 +70,16 @@ class OllamaProviderAdapter:
         model: str,
         enabled: bool,
         timeout_seconds: int = 30,
+        num_ctx: int = 4096,
+        num_predict: int = 256,
         opener: Callable[..., Any] | None = None,
     ) -> None:
         self.base_url = validate_loopback_base_url(base_url)
         self.model = model.strip()
         self.enabled = enabled
         self.timeout_seconds = timeout_seconds
+        self.num_ctx = num_ctx
+        self.num_predict = num_predict
         self._opener = opener or urlopen
         self.capabilities = ProviderCapabilities(
             features=frozenset({"text", "local"}),
@@ -88,11 +92,21 @@ class OllamaProviderAdapter:
     async def invoke(self, prompt: str) -> str:
         if not self.is_available():
             raise RuntimeError("Ollama provider is not configured.")
+        user_prompt = prompt
+        options: dict[str, int | float] = {
+            "num_ctx": self.num_ctx,
+            "num_predict": self.num_predict,
+        }
+        if self.model.lower().startswith("qwen3"):
+            if "/no_think" not in user_prompt[-64:]:
+                user_prompt = f"{user_prompt.rstrip()}\n/no_think"
+            options.update({"temperature": 0.7, "top_p": 0.8})
         payload = json.dumps(
             {
                 "model": self.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": [{"role": "user", "content": user_prompt}],
                 "stream": False,
+                "options": options,
             }
         ).encode("utf-8")
         request = Request(
@@ -170,6 +184,8 @@ def build_provider_router(settings: Settings, broker: CredentialBroker) -> Provi
                 model=settings.ollama_model,
                 enabled=True,
                 timeout_seconds=settings.provider_timeout_seconds,
+                num_ctx=settings.ollama_num_ctx,
+                num_predict=settings.ollama_num_predict,
             )
         )
     providers.append(

@@ -223,3 +223,35 @@ def test_missing_token_verifier_is_denied() -> None:
             identity=_identity(),
             token_verifier=None,  # type: ignore[arg-type]
         )
+
+
+def test_remote_auth_enforces_token_resource_binding_in_middleware() -> None:
+    """Regression: MCP middleware must reject tokens issued for another resource server."""
+    auth = build_remote_auth(_config())
+    assert auth.validate_token_resource is True
+    assert str(auth.resource_server_url).rstrip("/") == "https://bridge.example.test/mcp"
+
+
+async def test_bearer_backend_rejects_token_for_foreign_resource() -> None:
+    """Regression: even if a verifier returned a foreign-audience token, middleware denies it."""
+    from mcp.server.auth.middleware.bearer_auth import BearerAuthBackend
+    from starlette.requests import HTTPConnection
+
+    auth = build_remote_auth(_config())
+    foreign = _valid_access().model_copy(update={"resource": "https://evil.example.test/mcp"})
+    backend = BearerAuthBackend(
+        StaticVerifier(foreign),
+        resource_server_url=auth.resource_server_url if auth.validate_token_resource else None,
+    )
+    scope = {
+        "type": "http",
+        "headers": [(b"authorization", b"Bearer unit-test-token")],
+    }
+    assert await backend.authenticate(HTTPConnection(scope)) is None
+
+    own = _valid_access()
+    backend_ok = BearerAuthBackend(
+        StaticVerifier(own),
+        resource_server_url=auth.resource_server_url,
+    )
+    assert await backend_ok.authenticate(HTTPConnection(scope)) is not None
