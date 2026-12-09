@@ -97,6 +97,7 @@ from services.email_gateway.schemas import (
 )
 
 WEB_DIR = FilePath(__file__).resolve().parent / "web"
+DEFAULT_DEVELOPMENT_STATUS_ROOT = FilePath(__file__).resolve().parents[1]
 SESSION_ID_PATTERN = r"^[A-Za-z0-9_:-]+$"
 
 
@@ -1376,7 +1377,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/dev-status", dependencies=[Depends(require_access_token)])
     async def development_status_snapshot() -> JSONResponse:
         """Serve the collector snapshot only; never execute host commands in a request."""
-        status_path = FilePath(__file__).resolve().parents[1] / "data" / "dev_status.json"
+        snapshot_root = resolved_settings.development_status_root
+        if snapshot_root is None:
+            snapshot_root = DEFAULT_DEVELOPMENT_STATUS_ROOT
+        status_path = snapshot_root / "data" / "dev_status.json"
         try:
             payload = json.loads(status_path.read_text(encoding="utf-8"))
             if (

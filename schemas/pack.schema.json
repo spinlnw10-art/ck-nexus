@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ck-nexus.local/schemas/pack.schema.json",
+  "title": "CK-NEXUS Capability Pack Manifest",
+  "description": "Contract for packs/*/pack.json. A pack is an external contribution; listing it never grants credentials, execution rights, write activation, or CK-NEXUS authority.",
+  "type": "object",
+  "required": ["id", "version", "source", "provides", "requires", "risk", "quarantined"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "source": {
+      "type": "object",
+      "required": ["repo", "commit", "license"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "provides": {
+      "type": "object",
+      "required": ["connectors", "skills", "agents", "workflows"],
+      "additionalProperties": false,
+      "properties": {
+        "connectors": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "skills": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "agents": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "workflows": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "requires": {
+      "type": "object",
+      "required": ["ck_nexus"],
+      "additionalProperties": false,
+      "properties": {
+        "ck_nexus": { "type": "string", "pattern": "^(>=|==)?\\d+\\.\\d+\\.\\d+$" },
+        "bus": { "type": "string", "pattern": "^(>=|==)?\\d+\\.\\d+\\.\\d+$" }
+      }
+    },
+    "risk": {
+      "type": "string",
+      "enum": ["low", "medium", "high"]
+    },
+    "quarantined": {
+      "type": "boolean",
+      "description": "AGNES invariant 6: external packs stay quarantined until source/license/checksum/permission review and tests pass."
+    }
+  }
+}
