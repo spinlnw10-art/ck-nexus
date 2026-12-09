@@ -346,7 +346,9 @@ jobs:
               "alertmanager_repo_digest": image_digest("q14-alertmanager"),
               "health_metrics_gate": "PASS" if health_ok else "NOT_VERIFIED",
               "result": "PASS_CANDIDATE" if passed else "BLOCKED",
-              "production_promotion_allowed": passed,
+              # Staging evidence never authorizes a production promotion.
+              "staging_candidate_pass": passed,
+              "production_promotion_allowed": False,
               "live_production_touched": False,
           }
           Path("Q14_OBSERVABILITY_ALERT.json").write_text(
@@ -377,4 +379,4 @@ jobs:
 
       - name: Enforce Q14 evidence
         if: success()
-        run: .venv/bin/python -c "import json; x=json.load(open('Q14_OBSERVABILITY_ALERT.json')); assert x['result']=='PASS_CANDIDATE' and x['alert_delivery']=='PASS' and x['production_promotion_allowed'] is True"
+        run: .venv/bin/python -c "import json; x=json.load(open('Q14_OBSERVABILITY_ALERT.json')); assert x['result']=='PASS_CANDIDATE' and x['alert_delivery']=='PASS' and x['staging_candidate_pass'] is True and x['production_promotion_allowed'] is False"
