@@ -143,3 +143,16 @@ def test_public_chat_ui_uses_only_scoped_chat_api_and_session_storage():
     assert "trycloudflare.com" not in javascript
     assert "team.provider" in javascript
     assert "GEMINI DIRECT" not in javascript
+
+
+def test_portal_top_bar_links_to_hostinger_login_in_a_new_tab() -> None:
+    portal = Path(__file__).resolve().parents[1] / "docs" / "index.html"
+    html = portal.read_text(encoding="utf-8")
+
+    assert 'href="https://auth.hostinger.com/login"' in html
+    assert 'target="_blank"' in html
+    assert 'rel="noopener noreferrer"' in html
+    assert "เข้าสู่ระบบ Hostinger" in html
+    # The portal must not collect Hostinger credentials: the only password
+    # field on the page is the CK-NEXUS chat token.
+    assert html.count('type="password"') == 1
