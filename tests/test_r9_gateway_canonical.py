@@ -143,3 +143,12 @@ def test_rate_limit_key_fragments_are_normalized():
 
 def test_correlation_id_rejects_arbitrary_string():
     assert normalize_correlation_id("not-a-uuid") != "not-a-uuid"
+
+
+def test_gateway_error_supports_traceback_cleanup():
+    # Starlette clears reused exception tracebacks; a frozen error dataclass rejects
+    # that assignment and turns a handled 403 into an unhandled TypeError.
+    error = GatewayError("FORBIDDEN", "Insufficient permission for this route.", 403)
+    error.__traceback__ = None
+    assert error.status_code == 403
+    assert error.public("cid")["error"]["code"] == "FORBIDDEN"

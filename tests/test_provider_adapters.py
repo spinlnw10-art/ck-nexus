@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -128,4 +129,44 @@ async def test_claude_default_transport_uses_exact_anthropic_host_allowlist(monk
         "url": "https://api.anthropic.com/v1/messages",
         "trusted_hosts": {"api.anthropic.com"},
         "timeout": 17,
+    }
+
+
+@pytest.mark.asyncio
+async def test_ollama_qwen3_uses_bounded_non_thinking_request() -> None:
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b'{"message":{"content":"local provider result"}}'
+
+    def opener(request, *, timeout):
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return Response()
+
+    adapter = OllamaProviderAdapter(
+        base_url="http://127.0.0.1:11434",
+        model="qwen3:4b",
+        enabled=True,
+        timeout_seconds=180,
+        num_ctx=4096,
+        num_predict=256,
+        opener=opener,
+    )
+
+    assert await adapter.invoke("สร้างคำตอบภาษาไทย") == "local provider result"
+    assert captured["timeout"] == 180
+    assert captured["payload"]["messages"][0]["content"].endswith("/no_think")
+    assert captured["payload"]["options"] == {
+        "num_ctx": 4096,
+        "num_predict": 256,
+        "temperature": 0.7,
+        "top_p": 0.8,
     }
