@@ -83,6 +83,7 @@ def _patch_request(*, approval_id: str | None = None, workspace_id: str = "ws-ph
     }
 
 
+@pytest.mark.requires_userns
 @pytest.mark.asyncio
 async def test_linux_namespace_runner_isolates_network_and_host_root(tmp_path: Path):
     work = tmp_path / "work"
@@ -113,6 +114,7 @@ async def test_linux_namespace_runner_isolates_network_and_host_root(tmp_path: P
     assert "network-open" not in result.stdout
 
 
+@pytest.mark.requires_userns
 @pytest.mark.asyncio
 async def test_timeout_kills_process_group(tmp_path: Path):
     work = tmp_path / "work"
@@ -158,6 +160,8 @@ async def test_runtime_fails_closed_without_omni_context_factory(tmp_path: Path)
     assert result.error == "omni_context_required"
 
 
+@pytest.mark.requires_git
+@pytest.mark.requires_userns
 @pytest.mark.asyncio
 async def test_code_patch_requires_sticky_approval_then_runs_in_sandbox(tmp_path: Path):
     agnes = _agnes(tmp_path)
@@ -193,6 +197,8 @@ async def test_code_patch_requires_sticky_approval_then_runs_in_sandbox(tmp_path
     assert result.output["changed"]["added"] == ["phase2_sandbox_probe.py"]
 
 
+@pytest.mark.requires_git
+@pytest.mark.requires_userns
 @pytest.mark.asyncio
 async def test_test_and_security_scan_run_on_same_isolated_workspace(tmp_path: Path):
     agnes = _agnes(tmp_path)
@@ -256,6 +262,7 @@ async def test_test_and_security_scan_run_on_same_isolated_workspace(tmp_path: P
     assert '"status": "PASS"' in scanned.output["scan"]["stdout"]
 
 
+@pytest.mark.requires_git
 @pytest.mark.asyncio
 async def test_patch_path_escape_and_delete_are_denied(tmp_path: Path):
     agnes = _agnes(tmp_path)
@@ -329,6 +336,7 @@ def test_phase2_status_does_not_claim_production_safe(tmp_path: Path):
     assert "R12" in status["production_execution"]
 
 
+@pytest.mark.requires_userns
 @pytest.mark.asyncio
 async def test_system_mounts_are_read_only_and_output_is_bounded(tmp_path: Path):
     work = tmp_path / "work-ro"
@@ -375,6 +383,8 @@ def test_command_guard_denies_shell_and_network_git():
         CommandGuard.validate(["git", "push", "origin", "main"])
 
 
+@pytest.mark.requires_git
+@pytest.mark.requires_userns
 @pytest.mark.asyncio
 async def test_api_phase2_approval_then_execute(tmp_path: Path):
     from fastapi.testclient import TestClient
@@ -433,6 +443,7 @@ async def test_api_phase2_approval_then_execute(tmp_path: Path):
         assert status["idempotency"]["durable"] is True
 
 
+@pytest.mark.requires_git
 def test_workspace_requires_full_commit_and_rejects_symlinks(tmp_path: Path):
     from creator_app.agnes.execution.sandbox import SandboxWorkspaceManager
 

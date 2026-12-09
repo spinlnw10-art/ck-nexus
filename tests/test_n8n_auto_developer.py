@@ -2,6 +2,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from creator_app.control_plane.task_store import TaskStore
 from creator_app.n8n_intelligence.auto_developer import AutoDeveloper
 
@@ -96,6 +98,7 @@ def test_successful_run_requires_tests_and_keeps_head_unchanged(tmp_path: Path):
     assert evidence["index_clean"] is True
 
 
+@pytest.mark.requires_git
 def test_dirty_primary_repo_uses_isolated_git_worktree(tmp_path: Path):
 
     repo = tmp_path / "repo"

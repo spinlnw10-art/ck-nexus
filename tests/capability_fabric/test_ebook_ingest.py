@@ -96,7 +96,11 @@ def test_rejects_non_epub_and_path_traversal(tmp_path) -> None:
 
 def test_rejects_oversized_archive(tmp_path) -> None:
     path = tmp_path / "oversized.epub"
-    path.write_bytes(b"x" * (100 * 1024 * 1024 + 1))
+    # Sparse file: st_size exceeds the 100 MiB bound without writing 100 MiB
+    # to disk (the parser rejects on stat().st_size before reading).
+    with path.open("wb") as handle:
+        handle.truncate(100 * 1024 * 1024 + 1)
+    assert path.stat().st_size == 100 * 1024 * 1024 + 1
     with pytest.raises(EbookIngestError, match="size"):
         parse_epub(path)
 
