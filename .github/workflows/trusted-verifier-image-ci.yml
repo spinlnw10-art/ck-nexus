@@ -30,7 +30,7 @@ concurrency:
 
 env:
   BASE_TAG: python:3.12-slim-bookworm
-  IMAGE_REPO: ghcr.io/ck-nexus-ai/ck-nexus-verifier-python
+  IMAGE_REPO: ghcr.io/${{ github.repository_owner }}/ck-nexus-verifier-python
 
 jobs:
   verify-image:
@@ -49,6 +49,13 @@ jobs:
             python@sha256:*) ;;
             *) echo 'pinned base image is invalid' >&2; exit 1 ;;
           esac
+          dockerfile_pin="$(sed -n 's/^ARG BASE_IMAGE=//p' .github/verifier-image/Dockerfile)"
+          if [ "$dockerfile_pin" != "$pinned" ]; then
+            echo 'Dockerfile base image pin differs from base-image.txt' >&2
+            echo "base-image.txt=$pinned" >&2
+            echo "Dockerfile=$dockerfile_pin" >&2
+            exit 1
+          fi
           docker pull "$BASE_TAG"
           resolved="$(docker inspect --format='{{index .RepoDigests 0}}' "$BASE_TAG")"
           test -n "$resolved"
