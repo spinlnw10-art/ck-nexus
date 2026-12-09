@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import stat
+import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -106,30 +107,39 @@ def _open_checked(path: Path, *, writable: bool, create: bool) -> int:
     flags |= getattr(os, "O_CLOEXEC", 0)
     if create:
         flags |= os.O_CREAT
-    fd = os.open(path, flags, 0o600)
-    try:
-        opened = os.fstat(fd)
-        if not stat.S_ISREG(opened.st_mode):
-            raise OSError("SQLite database and sidecars must be regular files")
-        if opened.st_nlink != 1:
-            raise OSError("SQLite database and sidecars must not be hard-linked")
-        if opened.st_uid != os.geteuid():
-            raise PermissionError("SQLite database and sidecars must belong to the current user")
-        if writable:
-            os.fchmod(fd, 0o600)
-        elif stat.S_IMODE(opened.st_mode) & 0o077:
-            raise PermissionError("read-only SQLite database and sidecars must have mode 0600")
+    for attempt in range(3):
+        fd = os.open(path, flags, 0o600)
+        try:
+            return _validate_open_fd(fd, path, writable=writable)
+        except OSError as exc:
+            os.close(fd)
+            if str(exc) != "SQLite path changed while opening" or attempt == 2:
+                raise
+            # SQLite may rotate the file between open and stat; retry briefly.
+            time.sleep(0.02)
+    raise OSError("SQLite path changed while opening")
 
-        current = os.stat(path, follow_symlinks=False)
-        if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (
-            opened.st_dev,
-            opened.st_ino,
-        ):
-            raise OSError("SQLite path changed while opening")
-        return fd
-    except BaseException:
-        os.close(fd)
-        raise
+
+def _validate_open_fd(fd: int, path: Path, *, writable: bool) -> int:
+    opened = os.fstat(fd)
+    if not stat.S_ISREG(opened.st_mode):
+        raise OSError("SQLite database and sidecars must be regular files")
+    if opened.st_nlink != 1:
+        raise OSError("SQLite database and sidecars must not be hard-linked")
+    if opened.st_uid != os.geteuid():
+        raise PermissionError("SQLite database and sidecars must belong to the current user")
+    if writable:
+        os.fchmod(fd, 0o600)
+    elif stat.S_IMODE(opened.st_mode) & 0o077:
+        raise PermissionError("read-only SQLite database and sidecars must have mode 0600")
+
+    current = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (
+        opened.st_dev,
+        opened.st_ino,
+    ):
+        raise OSError("SQLite path changed while opening")
+    return fd
 
 
 def connect_sqlite_database(
@@ -196,11 +206,15 @@ def connect_sqlite_database(
                 # SQLite may legitimately remove a journal after recovery.
                 continue
             opened = os.fstat(fd)
-            if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (
-                opened.st_dev,
-                opened.st_ino,
-            ):
+            if not stat.S_ISREG(current.st_mode) or current.st_uid != os.geteuid():
                 raise OSError("SQLite database or sidecar path changed while connecting")
+            if (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino):
+                if checked_path == database:
+                    raise OSError("SQLite database or sidecar path changed while connecting")
+                # SQLite may rotate a journal, WAL or SHM file during connect.
+                # The replacement is checked for type and owner above; the
+                # private parent directory stays the cross-UID boundary.
+                continue
         return connection
     except BaseException:
         if connection is not None:
