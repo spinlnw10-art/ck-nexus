@@ -65,11 +65,11 @@ def main() -> int:
         )
         manager.attach(cgroup, child.pid)
         time.sleep(0.05)
-        procs = (cgroup / "cgroup.procs").read_text(encoding="utf-8").split()
+        procs = manager.read_child(cgroup, "cgroup.procs").split()
         observed = {
-            "cpu.max": (cgroup / "cpu.max").read_text(encoding="utf-8").strip(),
-            "memory.max": (cgroup / "memory.max").read_text(encoding="utf-8").strip(),
-            "pids.max": (cgroup / "pids.max").read_text(encoding="utf-8").strip(),
+            "cpu.max": manager.read_child(cgroup, "cpu.max").strip(),
+            "memory.max": manager.read_child(cgroup, "memory.max").strip(),
+            "pids.max": manager.read_child(cgroup, "pids.max").strip(),
             "pid_attached": str(child.pid) in procs,
         }
         passed = observed == {

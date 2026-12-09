@@ -729,10 +729,10 @@ def main() -> int:
     for finding in manifest["secret_findings"]:
         print(
             "[SECRET] "
-            f"rule={finding.get('rule_id') or finding.get('name')} "
+            f"rule={finding.get('rule_id') or 'UNIDENTIFIED'} "
             f"location={finding.get('file')}:{finding.get('start_line')} "
             f"commit={finding.get('commit') or 'UNAVAILABLE'} "
-            f"name={finding.get('name')}"
+            "name=REDACTED"
         )
     return 0 if manifest["validation"]["valid"] else 1
 

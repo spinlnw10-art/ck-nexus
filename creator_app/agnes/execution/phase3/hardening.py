@@ -15,6 +15,16 @@ class CgroupLimits:
     io_max: str | None = None
 
 
+def _contained_path(base: Path, *parts: str) -> Path:
+    """Resolve ``parts`` inside ``base`` and refuse any escape from it."""
+
+    root = os.path.realpath(base)
+    candidate = os.path.realpath(os.path.join(root, *parts))
+    if candidate != root and not candidate.startswith(root + os.sep):
+        raise ValueError("cgroup_path_escape")
+    return Path(candidate)
+
+
 class CgroupV2Manager:
     """cgroup v2 manager for an explicitly delegated subtree.
 
@@ -33,7 +43,7 @@ class CgroupV2Manager:
         self.group_prefix = group_prefix
 
     def health(self) -> dict[str, object]:
-        controllers_file = self.root / "cgroup.controllers"
+        controllers_file = _contained_path(self.root, "cgroup.controllers")
         unified = controllers_file.exists()
         controllers: set[str] = set()
         if unified:
@@ -41,7 +51,7 @@ class CgroupV2Manager:
                 controllers = set(controllers_file.read_text(encoding="utf-8").split())
             except OSError:
                 controllers = set()
-        subtree_control_file = self.root / "cgroup.subtree_control"
+        subtree_control_file = _contained_path(self.root, "cgroup.subtree_control")
         enabled_controllers: set[str] = set()
         if subtree_control_file.exists():
             try:
@@ -71,14 +81,14 @@ class CgroupV2Manager:
         safe = "".join(ch for ch in execution_id if ch.isalnum() or ch in "-_")[:96]
         if not safe:
             raise ValueError("cgroup_execution_id_required")
-        path = self.root / f"{self.group_prefix}-{safe}"
+        path = _contained_path(self.root, f"{self.group_prefix}-{safe}")
         path.mkdir(exist_ok=False)
         try:
-            (path / "cpu.max").write_text(f"{limits.cpu_quota_us} {limits.cpu_period_us}")
-            (path / "memory.max").write_text(str(limits.memory_max_bytes))
-            (path / "pids.max").write_text(str(limits.pids_max))
-            if limits.io_max and (path / "io.max").exists():
-                (path / "io.max").write_text(limits.io_max)
+            _contained_path(path, "cpu.max").write_text(f"{limits.cpu_quota_us} {limits.cpu_period_us}")
+            _contained_path(path, "memory.max").write_text(str(limits.memory_max_bytes))
+            _contained_path(path, "pids.max").write_text(str(limits.pids_max))
+            if limits.io_max and _contained_path(path, "io.max").exists():
+                _contained_path(path, "io.max").write_text(limits.io_max)
         except Exception:
             self.cleanup(path)
             raise
@@ -88,9 +98,13 @@ class CgroupV2Manager:
     def attach(path: Path, pid: int) -> None:
         if pid <= 0:
             raise ValueError("cgroup_pid_must_be_positive")
-        (path / "cgroup.procs").write_text(str(pid))
+        _contained_path(path, "cgroup.procs").write_text(str(pid))
+
+    @staticmethod
+    def read_child(path: Path, name: str) -> str:
+        return _contained_path(path, name).read_text(encoding="utf-8")
 
     @staticmethod
     def cleanup(path: Path) -> None:
         with contextlib.suppress(OSError):
-            path.rmdir()
+            _contained_path(path.parent, path.name).rmdir()
