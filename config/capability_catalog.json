@@ -513,6 +513,25 @@
         "optional-block-compression"
       ],
       "notes": "Maintainer reports very low VRAM use for large models, but per-token weight streaming can make disk I/O the bottleneck. Not suitable for interactive inference on the constrained CK-NEXUS VPS without benchmark proof."
-    }
+    },
+    {
+      "id": "search-control-fabric",
+      "name": "CK-NEXUS Search & Control Fabric",
+      "class": "connector",
+      "status": "partial",
+      "integration_point": "creator_app/search_control_fabric + creator_app/connector_fabric + creator_app/channel_fabric",
+      "authority_scope": "NONE",
+      "license": "internal",
+      "capabilities": [
+        "discovery-source-provenance",
+        "source-freshness",
+        "rights-basis-gating",
+        "control-action-contracts",
+        "risk-tiering",
+        "idempotency-requirements",
+        "owner-approval-contract",
+        "fail-closed-grant-verification"
+      ],
+      "notes": "Contracts and unit tests exist. No live search provider, durable source registry, or new execution adapter is enabled."    }
   ]
 }
