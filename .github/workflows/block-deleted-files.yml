@@ -1,5 +1,10 @@
 name: Block deleted files
 
+# The main-branch ruleset requires a status check named "Block deleted files".
+# Policy: a pull request may add and modify files, but must not delete a
+# tracked file. Deletions need to go through an explicit, reviewed exception
+# rather than slip in with an unrelated change.
+
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -28,7 +33,11 @@ jobs:
           set -euo pipefail
           git cat-file -e "${BASE_SHA}^{commit}"
           git cat-file -e "${HEAD_SHA}^{commit}"
-          deleted="$(git diff --name-only --diff-filter=D "${BASE_SHA}...${HEAD_SHA}" --)"
+          # Three dots: compare from the merge base, so a file that main gained
+          # after this branch forked is not mistaken for a deletion here.
+          # --no-renames: a move removes the original path, and the policy is
+          # about paths disappearing, not about how git chooses to label them.
+          deleted="$(git diff --no-renames --name-only --diff-filter=D "${BASE_SHA}...${HEAD_SHA}" --)"
           if [[ -n "${deleted}" ]]; then
             echo "::error::Repository policy blocks file deletion in pull requests."
             printf '%s\n' "${deleted}"
