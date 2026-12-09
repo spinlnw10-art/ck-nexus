@@ -57,15 +57,24 @@ async def test_hardened_runner_enables_no_new_privs_and_seccomp(tmp_path: Path):
     assert f"mount -1 {errno.EPERM}" in result.stdout
 
 
+UNIFIED_CGROUP_V2_HOST = (Path("/sys/fs/cgroup") / "cgroup.controllers").exists()
+
+
 def test_cgroup_v2_doctor_is_truthful():
     health = CgroupV2Manager().health()
-    assert health["unified_v2"] is True
-    # This CI/sandbox mounts cgroup2 read-only, so Phase 3 must not fake enforcement.
-    assert health["ready"] is (
-        health["delegated_writable"]
-        and not health["missing_controllers"]
-        and not health["missing_enabled_controllers"]
-    )
+    # The doctor must always report this host's real cgroup version.
+    assert health["unified_v2"] is UNIFIED_CGROUP_V2_HOST
+    if UNIFIED_CGROUP_V2_HOST:
+        # This CI/sandbox mounts cgroup2 read-only, so Phase 3 must not fake enforcement.
+        assert health["ready"] is (
+            health["delegated_writable"]
+            and not health["missing_controllers"]
+            and not health["missing_enabled_controllers"]
+        )
+    else:
+        # cgroup v1 host: delegated enforcement must stay unavailable, never "ready".
+        assert health["ready"] is False
+        assert health["missing_controllers"] == health["required_controllers"]
 
 
 def test_hardened_launcher_uses_single_shell_continuations():
