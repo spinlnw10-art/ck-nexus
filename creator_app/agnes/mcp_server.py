@@ -243,21 +243,12 @@ PINTEREST_DB_NAME = "pinterest-references.sqlite3"
 
 
 def _pinterest_db_path() -> Path:
-    """Return the catalogue path inside the fixed private state directory.
+    """Return the fixed catalogue path inside the private state directory.
 
-    ``CKNEXUS_PINTEREST_DB`` is documented as an optional file name only. The value is
-    reduced to its final component, so an environment variable cannot point the SQLite
-    catalogue outside ``PINTEREST_STATE_DIR``.
+    The path is a constant. It is not read from the environment, so no variable can
+    point the SQLite catalogue outside ``PINTEREST_STATE_DIR``.
     """
-    raw = (os.getenv("CKNEXUS_PINTEREST_DB") or "").strip()
-    name = os.path.basename(raw)
-    if name in {"", ".", ".."}:
-        name = PINTEREST_DB_NAME
-    candidate = (PINTEREST_STATE_DIR / name).resolve()
-    root = PINTEREST_STATE_DIR.resolve()
-    if root not in candidate.parents:
-        return root / PINTEREST_DB_NAME
-    return candidate
+    return PINTEREST_STATE_DIR / PINTEREST_DB_NAME
 
 
 def get_pinterest_store() -> PinterestReferenceStore:
