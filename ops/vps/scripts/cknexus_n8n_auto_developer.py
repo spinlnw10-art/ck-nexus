@@ -39,14 +39,13 @@ def build_parser():
     return p
 
 
-def run(repo, task_database, evidence_dir, timeout, workspace_root=None):
+def run(repo, task_database, evidence_dir, timeout):
     task_database = _task_database_path(task_database)
     result = AutoDeveloper(
         TaskStore(task_database),
         repo=repo,
         evidence_dir=evidence_dir,
         timeout_seconds=timeout,
-        workspace_root=workspace_root,
     ).run_once()
     print(
         json.dumps(
