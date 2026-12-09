@@ -1,8 +1,93 @@
+# Current engineering snapshot — 2026-11-26
+
+**Production decision: NO-GO.** This update records the current GitLab Duo engineering work; it does not supersede the Q10–Q16 release contract or certify a Production candidate.
+
+## Current work
+
+- **Homepage/status documentation:** [PR #422](https://github.com/spinlnw10-art/ck-nexus/pull/422) updates the homepage, README, and this release-status snapshot. On latest head `f3fa5bd0638100b9a6354adabc8fe6039c434f6d`, all 3 GitHub Actions workflows, CodeQL, and all 3 language-analysis jobs passed; CodeRabbit was skipped and SonarCloud cancelled. The PR remains open and is blocked by the Copilot review eligibility gate.
+- **Dispatcher:** [PR #421](https://github.com/spinlnw10-art/ck-nexus/pull/421) is open against `main`. Its current head is `86cd16b3c910dc71d19bbdcc954a4cbeae2a619b`. All 7 GitHub Actions workflows passed, including the deleted-files gate; CodeQL is neutral because two configurations were not found (no new alerts reported); all 3 CodeRabbit review threads are resolved. The required Copilot review remains outstanding: the Copilot review API returned HTTP 422 `ACTOR_INELIGIBLE` for both the repository-owner account and a collaborator account with push permission (no eligible Copilot Code Review license or organization policy disables it). The active ruleset has no bypass actors; the gate was not changed.
+- **Core bootstrap:** [PR #420](https://github.com/spinlnw10-art/ck-nexus/pull/420) is open and stacked on the dispatcher branch. It is not merged and must be retargeted/revalidated after its prerequisite is integrated.
+- **Tests:** the targeted dispatcher/bootstrap suite passed 45 tests on Termux and 45 tests on independent Ubuntu. The independent Ubuntu full suite reported 1,026 passed, 2 skipped, and 15 warnings. These results are tied to the recorded workspace/source state and are not proof for a different release commit.
+- **Quality/security:** Ruff checks, changed-file formatting, `git diff --check`, and the documented Bandit reviewed-finding gate passed for their recorded scopes.
+- **MCP smoke test:** local Streamable HTTP initialize and tools/list returned HTTP 200; 35 tools were listed, including 3 GitLab Duo tools. The Duo status correctly returned `ready=false` and `configured=false` without trusted Core runtime bindings. The smoke-test server was stopped after verification.
+- **Live integration:** no live GitLab Duo dispatch was attempted. The target GitLab project (ID `89471022`) remains empty. Trusted Core identity/approval bindings, broker credential, workflow definitions, and approved privilege IDs remain prerequisites.
+- **Deployment:** no gate bypass, credential provisioning, merge, or Production deployment was performed. Runtime health of any remote Production service is not asserted by these repository checks.
+
+## Required next gates
+
+1. Complete the required independent Copilot review on PR #421 and resolve any findings.
+2. Integrate PR #421 only through the repository's required checks and CK-NEXUS Core governance.
+3. Rebase/retarget and independently verify PR #420 against the resulting canonical base.
+4. Configure trusted Core bindings and approved GitLab workflow/privilege definitions through the governed credential and approval mechanisms; then perform an explicitly authorized non-production integration test.
+5. Recompute the exact release subject and close Q10–Q16 on that same candidate before any Production decision.
+
+The detailed historical evidence below is retained for traceability. Older commit-bound results remain historical and must not be interpreted as current release-gate closure.
+
+---
+
+# Release evidence snapshot — 2026-11-19 (PR #380 code baseline)
+
+**Code-bearing baseline after PR #380:** `0d7b0d1c0efee01d6307b418c848cd0c84411ea0`
+
+**Source tree at that baseline:** `8cc361ab7c0e9e35944277e4dd3fdb7e8a99b13a`
+
+**Release-status maintenance after PR #381:** documentation-only merge commit `be8050e4e95bec0721473c8a16f64ac82defa353`, tree `95ae8ef312e6a717fabad79ae9cfcd36d3d13387`. PR #381 changed this status document only; it did not change runtime code.
+
+**Before any Q10–Q16 run:** recalculate the exact candidate commit, source tree, and runtime/deployment subject from the latest `main`. The hashes above are a dated evidence snapshot, not an evergreen pointer to the latest branch head.
+
+## Local verification — 2026-12-03 (local commit `c40c97b`)
+
+Local execution record on an unmerged, unpushed commit. It is **not** a release-candidate subject, not independent review, and it **changed no Q10–Q16 gate state**.
+
+Verification subject: commit `c40c97b03f7930226b2f14aaa0ac198e8e8c5b8d`, tree `3839f801279b8ad73f265a4458a09d95ad15c846`, runtime-path subject manifest `0f7694cb006a34678087178cda1181c6e8831b52cbf27f3127a4bdaf7a6deb72` (the same `git ls-tree -r` path set the Q10 workflow hashes). The commit exists only on the local verification branch; this status update is a separate documentation-only change.
+
+Changes under test: `gateway/errors.py` no longer declares `GatewayError` as a frozen dataclass (Starlette ≥ 1.10 clears `exc.__traceback__` after handling a request, a frozen dataclass rejects that assignment, and a handled 403 became an unhandled `TypeError`); `tests/test_r9_gateway_canonical.py` adds a version-independent regression for that cleanup; `tests/test_agnes_execution_kernel_phase3.py` verifies the cgroup v2 doctor against the host's real cgroup version instead of asserting cgroup v2 unconditionally.
+
+Command results on Python 3.12.3, with the verification host reported by the cgroup doctor as cgroup v1:
+
+- `python -m pytest -q` on `uv.lock` versions (FastAPI 0.141.1 / Starlette 1.3.1): **989 passed, 2 skipped, 0 failed**.
+- `python -m pytest -q` on FastAPI 0.165.0 / Starlette 1.10.0: **989 passed, 2 skipped, 0 failed** (the traceback-cleanup path passes on both).
+- `UV_INDEX_URL=https://pypi.org/simple python scripts/release_check.py`: **14/14 PASS, exit 0** (that variable is required by the dependency-closure gate).
+- `ruff check .`, Bandit (medium+), and `pip-audit`: **PASS**, no accepted findings.
+- `python -m creator_app.unified`: `/health` 200, `/api/status` 200, `/docs` 200, `/development` 200, `/api/dev-status` 401 without a token and 200 with one, `/metrics` emits `ckn_*` series.
+- `CKNEXUS_ACCESS_TOKEN=… python scripts/p0_observability_check.py`: **`P0-OBS-001 CHECK PASS`** against that running instance. This is the metric check only; Q14 still needs captured operator alert delivery.
+
+CI-parity runs of the three required branch-protection checks, using the same commands as `ci.yml`, `security-attack-regression.yml`, and `ai-factory-preflight.yml`, in an environment synced from `uv.lock` with `uv sync --all-extras --dev --frozen` (local `uv` 0.13.12; the Dockerfile pins 0.12.4):
+
+- `test`: `uv lock --check` PASS; frozen sync PASS; `import aiosqlite,asyncpg,psycopg,redis` → `Q04 PASS`; compileall PASS; Ruff PASS; the reviewed-finding Bandit gate reported `blocking=[]` with its exact reviewed hashes unchanged; `scripts/secret_scan.py` PASS on 870 tracked files; portable regression **968 passed, 2 skipped, 0 failed**.
+- `attack-regression`: static gates PASS; `pip-audit` found no vulnerabilities (the local editable package is skipped by `pip-audit`); a runtime started from `.venv/bin/ck-nexus`; `scripts/security_attack_regression.py` passed **19/19, `tests_failed=0`**. Its own output keeps issues #65 (DNS-rebinding/TOCTOU SSRF peer binding) and #66 (attachment content/magic validation) as open remediation.
+- `preflight`: `scripts/ai_factory_preflight.py` returned `READY_FOR_DETERMINISTIC_GATES` with `git` and `python` available. That run needed a temporary `python` shim because this host installs only `python3`; the workflow's runner provides `python`. The deterministic step then reported **39 passed** on `tests/test_omni_runtime_binding.py` and `tests/test_agnes_execution_kernel_phase1.py`, and `ai_factory_score.py` produced its score evidence from the workflow's metric fixture.
+
+These are local equivalents only: they exercise the same commands and code paths on this host, not GitHub-hosted runner behaviour, artifact upload, required-check status on a PR, or any production evidence.
+
+Still blocked and unchanged: Q10 independent human review, Q11 live-provider sentinel (no staging `OPENAI_API_KEY`), Q12 delegated cgroup v2 (host is cgroup v1), Q13 PostgreSQL DR, Q14 operator alert receipt, Q15 clean-machine deployment, and Q16 final convergence. The verification host has no Docker, PostgreSQL, or Redis, so no deployment, live-provider, or clean-machine evidence was produced.
+
+## Release decision
+
+**NO-GO FOR PRODUCTION.** PR #380 added public feedback intake/triage, updated the CK-NEXUS product homepage, and hardened the `/api/dev-status` snapshot path. These changes do not close any Q10–Q16 release gate and do not authorize Production promotion.
+
+- The prior Q10–Q16 evidence below is bound to older commits/runtime subjects. It is historical and is **not evidence for a new release candidate**.
+- Recompute the exact release/runtime subject and rerun every mandatory gate Q10–Q16 against the latest candidate before any release claim.
+- GitHub CI on PR #380 merge commit `0d7b0d1c0efee01d6307b418c848cd0c84411ea0`: **PASS** (run `44449966729`). CodeQL on the same commit: **PASS** (run `44449965823`). PR #381 documentation-only update CI and CodeQL also passed (runs `44450632654` and `44450631300`). These results are not Production approval.
+- SonarCloud analysis on PR #380 and PR #381 failed/cancelled and remains unresolved. It was not one of the repository's three required branch-protection checks (`test`, `preflight`, `attack-regression`); do not describe it as passed.
+- Termux local Python test execution was blocked because the Android/aarch64 environment could not build the required `cryptography` package (Rust target unsupported). GitHub CI passed; local Termux test execution is not claimed.
+- The public feedback feature is merged into source only. It has **not** been deployed or exposed as a live beta service.
+- Interactive public beta remains blocked until per-tester authentication, session ownership, and tenant isolation are implemented and independently tested. Do not share the global `CKNEXUS_ACCESS_TOKEN` with testers.
+- The VPS hostname `vps3680569.trouble-free.net` did not resolve from Termux during this verification, so SSH/runtime reachability and service health are **NOT VERIFIED**. No deployment or server mutation was attempted.
+- PRs #380 and #381 received approvals from the repository owner's secondary account. These satisfy GitHub's configured approval count but are **not independent third-party audits**.
+
+The sections below are retained as historical evidence and must not be interpreted as closure for the latest candidate.
+
+---
+
+> **Historical evidence subject:** Q10 scanner PASS เฉพาะ commit `22edd1f` (run 41231931695).
+> ณ วันที่บันทึกเดิม Q11–Q16 ยัง NOT_VERIFIED บน main ในขณะนั้น `f4c4447` และต้องรันใหม่บน main ปัจจุบัน.
+
 # Release Status — CK-NEXUS Q10-Q16 Closure
 
 Decision: **NO-GO FOR PRODUCTION CLAIMS**
 
-Canonical main: 22edd1f07147f7223cf02abba056c6ce4a3beee0 (verified current main; tree 3a742e8b91001efb3558fc2cdb9a617fbc4e6c9a)
+Historical canonical main at the original rebaseline: 22edd1f07147f7223cf02abba056c6ce4a3beee0 (tree 3a742e8b91001efb3558fc2cdb9a617fbc4e6c9a)
 Closure branch: release/q10-q16-closure (historical evidence line; not rebased to current main)
 Previous closure head: a55a8d36b0a1b61b426c5d59ab44ebd841eb8d53 (historical)
 Previous frozen runtime/security source SHA: ad2fac7aa0752117dde065c7ad9b0b8d41136aa2 (superseded for current main)
@@ -11,7 +96,7 @@ Previous frozen runtime/deployment subject: 772662ac4ed60e785f30370c0c66bfdf8f79
 Unified application subject: `dff89dc7fa9cd6e40480c3344f688a75383ec798929efe23f3a29c79d1186cec`
 Closure contract: `docs/Q10_Q16_CLOSURE_CONTRACT.md`
 
-## Current main rebaseline status — 2026-10-31
+## Historical main rebaseline status — 2026-10-31
 
 Live repository verification found current canonical main 22edd1f07147f7223cf02abba056c6ce4a3beee0, tree 3a742e8b91001efb3558fc2cdb9a617fbc4e6c9a. Recomputing the runbook runtime/deployment path set on current main yields c8e6dca69fd241e6f555ae9ccd880cdd3b34c8d7b2417c94b3ca89dce9b95ef9, not the previous frozen subject 772662ac... . PR #330 added services/email_gateway/attachments.py to the runtime path set and changed the subject. The old Q11–Q16 evidence remains historical only and is not evidence for current main.
 
@@ -36,7 +121,7 @@ This status follows the rotated closure authority recorded by commit `a55a8d36..
 - Authority note: Q10-Q12 frozen authorities below follow the rotated closure authority (`a55a8d36...`); production-claims verdict stays NO-GO until gates move beyond PASS_CANDIDATE.
 - Outstanding: remaining Post-P0 backlog PRs require rebase onto current main; #243/#250 CI unstable.
 
-## Current release candidate
+## Historical release candidate record (as of 2026-10-31)
 
 Unified Control and production hardening are converged on the closure branch but are **not merged to `main`**. The production image remains fail-closed and production eligibility is false while Q10, Q11, and Q12 are unresolved.
 

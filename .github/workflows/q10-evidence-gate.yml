@@ -27,7 +27,7 @@ jobs:
       CKNEXUS_CONNECTOR_FABRIC_ENABLED: 'false'
     steps:
       - name: Checkout gate definition
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
@@ -46,7 +46,7 @@ jobs:
           git worktree add q10-target "$target_sha"
           actual_sha=$(git -C q10-target rev-parse HEAD)
           actual_tree=$(git -C q10-target rev-parse 'HEAD^{tree}')
-          subject_manifest=$(git -C q10-target ls-tree -r HEAD -- app creator_app services gateway orchestration idea_engine migrations deploy observability Dockerfile docker-compose.prod.yml main.py pyproject.toml uv.lock | sha256sum | awk '{print $1}')
+          subject_manifest=$(python scripts/release_subject.py --repo q10-target --scope runtime --ref HEAD)
           test "$actual_sha" = "$target_sha"
           echo "target_sha=$actual_sha" >> "$GITHUB_OUTPUT"
           echo "target_tree=$actual_tree" >> "$GITHUB_OUTPUT"
@@ -55,7 +55,7 @@ jobs:
           echo "Q10 tree: $actual_tree"
 
       - name: Set up Python and frozen environment
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
           cache: pip
@@ -194,7 +194,7 @@ jobs:
 
       - name: Upload immutable Q10 evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: q10-open-source-security-${{ steps.subject.outputs.target_sha || github.sha }}
           path: |
