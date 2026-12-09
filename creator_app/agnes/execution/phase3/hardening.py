@@ -24,6 +24,22 @@ def _contained_path(base: Path, *parts: str) -> Path:
         raise ValueError("cgroup_path_escape")
     return Path(candidate)
 
+TRUSTED_CGROUP_BASE = os.path.realpath("/sys/fs/cgroup")
+
+
+def _trusted_cgroup_root(*candidates: str | None) -> Path:
+    """Return the first candidate that resolves inside a trusted cgroup base."""
+
+    for candidate in candidates:
+        if not candidate:
+            continue
+        resolved = os.path.realpath(str(candidate))
+        if resolved == TRUSTED_CGROUP_BASE or resolved.startswith(
+            TRUSTED_CGROUP_BASE + os.sep
+        ):
+            return Path(resolved)
+    return Path(TRUSTED_CGROUP_BASE)
+
 
 class CgroupV2Manager:
     """cgroup v2 manager for an explicitly delegated subtree.
@@ -39,7 +55,9 @@ class CgroupV2Manager:
         self, root: Path | None = None, group_prefix: str = "cknexus-agnes"
     ) -> None:
         configured_root = os.getenv("CKNEXUS_AGNES_CGROUP_ROOT")
-        self.root = root or Path(configured_root or "/sys/fs/cgroup")
+        self.root = _trusted_cgroup_root(
+            str(root) if root is not None else None, configured_root
+        )
         self.group_prefix = group_prefix
 
     def health(self) -> dict[str, object]:
