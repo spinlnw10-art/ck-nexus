@@ -44,7 +44,7 @@ class AuditTests(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("file.txt", "payload")
             with mock.patch.object(
-                zipfile.ZipFile, "testzip", side_effect=zlib.error("bad stream")
+                zipfile.ZipFile, "open", side_effect=zlib.error("bad stream")
             ):
                 result = audit.scan_zip(path, 100, 1024 * 1024)
             self.assertEqual(result["status"], "invalid")
@@ -179,6 +179,44 @@ class AuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.write_evidence(output, report)
             self.assertEqual(target.read_text(encoding="utf-8"), "preserve")
+
+    def test_dotenv_and_extensionless_key_files_are_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            # Build the assignment text in pieces so no secret literal is stored
+            # in the test source.
+            assignment = "API_" + "KEY = " + repr("abcdefghijklmnopqrstuvwx")
+            (root / ".env").write_text(assignment, encoding="utf-8")
+            marker_bytes = bytes((45, 45, 45, 45, 45, 66, 69, 71, 73, 78,
+                                  32, 80, 82, 73, 86, 65, 84, 69, 32, 75,
+                                  69, 89, 45, 45, 45, 45, 45, 10))
+            (root / "id_rsa").write_bytes(marker_bytes)
+            report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
+            flagged = {finding["path"] for finding in report["secret_findings"]}
+            self.assertEqual(report["decision"], "REVIEW_REQUIRED")
+            self.assertEqual(flagged, {".env", "id_rsa"})
+
+    def test_dotenv_variant_with_suffix_is_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            assignment = "API_" + "KEY = " + repr("abcdefghijklmnopqrstuvwx")
+            (root / ".env.local").write_text(assignment, encoding="utf-8")
+            report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
+            self.assertEqual(report["decision"], "REVIEW_REQUIRED")
+            self.assertEqual(report["secret_findings"][0]["path"], ".env.local")
+
+    def test_duplicate_zip_member_names_require_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "duplicate.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("same.txt", "first")
+                archive.writestr("same.txt", "second")
+            result = audit.scan_zip(path, 10, 1024 * 1024)
+            self.assertEqual(result["status"], "review_required")
+            self.assertEqual(result["testzip_error"], "duplicate_member_names")
+            self.assertEqual(result["duplicate_entries"], ["same.txt"])
 
     def test_zip_symlink_entries_require_review(self):
         with tempfile.TemporaryDirectory() as tmp:
