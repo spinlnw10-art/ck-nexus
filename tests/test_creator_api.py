@@ -10,6 +10,7 @@ from creator_app.config import Settings
 
 def settings(tmp_path: Path, **overrides) -> Settings:
     values = {
+        "allow_tokenless_loopback": True,
         "database_path": tmp_path / "cknexus-test.db",
         "mock_ai": True,
         "access_token": "",

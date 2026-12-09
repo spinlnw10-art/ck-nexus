@@ -87,6 +87,7 @@ def test_app_wires_vault_with_redacted_status(tmp_path: Path, monkeypatch) -> No
     key = Fernet.generate_key().decode("ascii")
     monkeypatch.setenv("CKNEXUS_VAULT_KEY", key)
     settings = Settings(
+        allow_tokenless_loopback=True,
         database_path=tmp_path / "app.db",
         mock_ai=True,
         credential_vault_enabled=True,

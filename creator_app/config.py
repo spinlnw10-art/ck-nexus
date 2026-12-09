@@ -6,7 +6,10 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from creator_app.access_guard import is_loopback_host, is_placeholder_secret, is_runtime_secret
+
 RUNTIME_ROOT = Path.cwd()
+KNOWN_ENVIRONMENTS = frozenset({"development", "test", "staging", "production"})
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -53,6 +56,8 @@ class Settings:
     database_path: Path = RUNTIME_ROOT / "data" / "cknexus.db"
     mock_ai: bool = False
     access_token: str = ""
+    bind_host: str = "127.0.0.1"
+    allow_tokenless_loopback: bool = False
     max_prompt_chars: int = 8_000
     history_limit: int = 30
     rate_limit_per_minute: int = 10
@@ -210,6 +215,10 @@ class Settings:
             database_path=database_path,
             mock_ai=_as_bool(os.getenv("CKNEXUS_MOCK_AI"), default=False),
             access_token=os.getenv("CKNEXUS_ACCESS_TOKEN", ""),
+            bind_host=os.getenv("CKNEXUS_HOST", "127.0.0.1").strip() or "127.0.0.1",
+            allow_tokenless_loopback=_as_bool(
+                os.getenv("CKNEXUS_ALLOW_TOKENLESS_LOOPBACK"), default=False
+            ),
             max_prompt_chars=_as_int(
                 os.getenv("CKNEXUS_MAX_PROMPT_CHARS"),
                 default=8_000,
@@ -328,11 +337,37 @@ class Settings:
         return configured
 
     def validate_startup(self) -> None:
-        """Fail closed for production-only authentication invariants.
+        """Fail closed for authentication invariants.
 
-        Development and staging remain usable for local evidence collection. Production
-        must never silently expose protected routes because a secret was omitted.
+        Network exposure is decided by the bind address, never by the environment name:
+        any non-loopback bind requires a real access token in every environment, a
+        placeholder token is always refused, and unknown environment names are refused.
+        Loopback-only development stays usable without a token. Production additionally
+        requires every enabled integration secret.
         """
+        if self.environment not in KNOWN_ENVIRONMENTS:
+            allowed = ", ".join(sorted(KNOWN_ENVIRONMENTS))
+            raise RuntimeError(
+                f"Startup blocked: unknown CKNEXUS_ENVIRONMENT {self.environment!r}; "
+                f"use one of {allowed}."
+            )
+        if is_placeholder_secret(self.access_token):
+            raise RuntimeError(
+                "Startup blocked: CKNEXUS_ACCESS_TOKEN is a placeholder; configure a real secret."
+            )
+        if self.allow_tokenless_loopback and (
+            self.environment not in {"development", "test"}
+            or not is_loopback_host(self.bind_host)
+        ):
+            raise RuntimeError(
+                "Startup blocked: CKNEXUS_ALLOW_TOKENLESS_LOOPBACK is permitted only "
+                "for development/test on a loopback bind."
+            )
+        if not is_loopback_host(self.bind_host) and not is_runtime_secret(self.access_token):
+            raise RuntimeError(
+                f"Startup blocked: CKNEXUS_HOST={self.bind_host!r} is not loopback; "
+                "configure CKNEXUS_ACCESS_TOKEN or bind to 127.0.0.1."
+            )
         if self.environment != "production":
             return
 
@@ -356,7 +391,4 @@ class Settings:
 
 
 def _is_runtime_secret(value: str) -> bool:
-    candidate = value.strip()
-    if not candidate:
-        return False
-    return not candidate.upper().startswith("CHANGE_ME")
+    return is_runtime_secret(value)
