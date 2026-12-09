@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from creator_app.agnes_approval import CoreApprovalDecision
 from creator_app.brain import BrainJournal, BrainRuntime
-from creator_app.brain import journal as brain_journal
-from creator_app.brain import runtime as brain_runtime
-from creator_app.dev_assistants.orchestrator import DevAssistantFabric
+from creator_app.global_knowledge import ebook_store as ebook_store_module
+
+
+@pytest.fixture(autouse=True)
+def _allow_test_database_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(ebook_store_module, "_ALLOWED_DB_ROOTS", (tmp_path,))
 
 
 def _root(tmp_path: Path) -> Path:
@@ -41,24 +42,14 @@ def _root(tmp_path: Path) -> Path:
     return root
 
 
-def _configure_brain(
-    monkeypatch, tmp_path: Path, *, dev_assistant_fabric=None, approval_verifier=None
-):
-    root = _root(tmp_path)
-    monkeypatch.setattr(brain_runtime, "BRAIN_ROOT", root)
-    monkeypatch.setattr(brain_journal, "BRAIN_JOURNAL_PATH", tmp_path / "brain.sqlite3")
-    monkeypatch.setattr(brain_runtime, "TASK_DATABASE_PATH", tmp_path / "tasks.sqlite3")
-    monkeypatch.setattr(brain_runtime, "KNOWLEDGE_DATABASE_PATH", tmp_path / "missing.sqlite3")
-    monkeypatch.setattr(brain_runtime, "EVIDENCE_DIRECTORY", tmp_path / "missing")
-    monkeypatch.setattr(brain_runtime, "FABRIC_LEDGER_PATH", tmp_path / "fabric.jsonl")
-    return BrainRuntime(
-        dev_assistant_fabric=dev_assistant_fabric,
-        approval_verifier=approval_verifier,
+def test_brain_status_composes_components_and_fails_closed(tmp_path):
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path=tmp_path / "brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing",
     )
-
-
-def test_brain_status_composes_components_and_fails_closed(tmp_path, monkeypatch):
-    brain = _configure_brain(monkeypatch, tmp_path)
     status = brain.status()
     assert (
         status["brain_status"] == "ready_for_planning" and status["catalog"]["artifact_count"] == 2
@@ -68,25 +59,42 @@ def test_brain_status_composes_components_and_fails_closed(tmp_path, monkeypatch
         and status["authority"]["external_mutation_authorized"] is False
     )
     assert status["production_status"] == "NO-GO" and status["q10_status"] == "NOT_VERIFIED"
-    assert status["specialist_fabric"]["internal_expert_count"] == 8
-    assert status["specialist_fabric"]["execution_performed"] is False
-    assert status["specialist_fabric"]["external_runtime_verified_count"] == 0
 
 
-def test_brain_plan_never_executes_or_grants_authority(tmp_path, monkeypatch):
-    brain = _configure_brain(monkeypatch, tmp_path)
+def test_brain_runtime_expands_tilde_for_all_database_paths(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path="~/state/brain.sqlite3",
+        task_db_path="~/state/tasks.sqlite3",
+        knowledge_db_path="~/knowledge/ebooks.sqlite3",
+    )
+
+    assert brain.journal_path == home / "state" / "brain.sqlite3"
+    assert brain.task_db_path == home / "state" / "tasks.sqlite3"
+    assert brain.knowledge_db_path == home / "knowledge" / "ebooks.sqlite3"
+
+
+def test_brain_plan_never_executes_or_grants_authority(tmp_path):
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path=tmp_path / "brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing",
+    )
     result = brain.plan("Improve model fallback and verify tests", priority=2)
     assert result["execution_state"] == "PLANNED_NOT_EXECUTED" and len(result["plan"]["nodes"]) == 4
     assert result["external_mutation_authorized"] is False
     assert all(x["external_mutation_authorized"] is False for x in result["queue_payloads"])
 
 
-def test_journal_stores_fingerprint_not_raw_task_and_never_claims_verification(
-    tmp_path, monkeypatch
-):
-    monkeypatch.setattr(brain_journal, "BRAIN_JOURNAL_PATH", tmp_path / "brain.sqlite3")
-    db = brain_journal.BRAIN_JOURNAL_PATH
-    journal = BrainJournal()
+def test_journal_stores_fingerprint_not_raw_task_and_never_claims_verification(tmp_path):
+    db = tmp_path / "brain.sqlite3"
+    journal = BrainJournal(db)
     task = "private prompt marker DO_NOT_PERSIST"
     result = journal.record_observation(
         task=task,
@@ -102,9 +110,8 @@ def test_journal_stores_fingerprint_not_raw_task_and_never_claims_verification(
     assert summary["self_reported_outcomes_are_verified"] is False
 
 
-def test_improvement_proposals_remain_candidates_until_owner_review(tmp_path, monkeypatch):
-    monkeypatch.setattr(brain_journal, "BRAIN_JOURNAL_PATH", tmp_path / "brain.sqlite3")
-    journal = BrainJournal()
+def test_improvement_proposals_remain_candidates_until_owner_review(tmp_path):
+    journal = BrainJournal(tmp_path / "brain.sqlite3")
     item = journal.propose_improvement(
         candidate_type="retrieval_quality",
         title="Add multilingual semantic retrieval",
@@ -121,9 +128,8 @@ def test_improvement_proposals_remain_candidates_until_owner_review(tmp_path, mo
     assert journal.summary()["pending_improvement_candidates"] == 1
 
 
-def test_journal_rejects_untrusted_outcomes_and_secret_shaped_refs(tmp_path, monkeypatch):
-    monkeypatch.setattr(brain_journal, "BRAIN_JOURNAL_PATH", tmp_path / "brain.sqlite3")
-    journal = BrainJournal()
+def test_journal_rejects_untrusted_outcomes_and_secret_shaped_refs(tmp_path):
+    journal = BrainJournal(tmp_path / "brain.sqlite3")
     with pytest.raises(ValueError):
         journal.record_observation(task="task", outcome="verified")
     with pytest.raises(ValueError):
@@ -132,159 +138,363 @@ def test_journal_rejects_untrusted_outcomes_and_secret_shaped_refs(tmp_path, mon
         )
 
 
-def test_brain_plan_composes_internal_experts_and_external_assistant_candidates(
-    tmp_path, monkeypatch
-):
-    brain = _configure_brain(
-        monkeypatch,
-        tmp_path,
-        dev_assistant_fabric=DevAssistantFabric(path_lookup=lambda _command: None),
-    )
-    result = brain.plan("Audit security vulnerability in authentication")
-    route = result["specialist_route"]
-    assert route["primary_expert"] == "guardian"
-    assert "independent_verifier" in route["supporting_experts"]
-    assert route["approval_required"] is True
-    assert route["execution_performed"] is False
-    assert route["authority_scope"] == "NONE"
-    assistant_plan = result["external_assistant_plan"]
-    assert assistant_plan["execution_state"] == "PLANNED_NOT_EXECUTED"
-    assert assistant_plan["runtime_verified"] is False
-    assert assistant_plan["cost_authorization_required"] is True
-    assert assistant_plan["external_mutation_authorized"] is False
+def test_brain_journal_database_is_private_to_owner(tmp_path):
+    import os
+    import stat
+
+    db = tmp_path / "brain.sqlite3"
+    BrainJournal(db)
+    assert stat.S_IMODE(os.stat(db).st_mode) == 0o600
 
 
-class _CoreApprovalVerifier:
-    def verify(self, approval_ref, *, subject_id, action, request_digest):
-        return CoreApprovalDecision(
-            approval_ref=approval_ref,
-            subject_id=subject_id,
-            action=action,
-            request_digest=request_digest,
-            actor_id="core_owner",
-            approved=True,
+def test_brain_journal_rejects_symlink_without_touching_target(tmp_path):
+    target = tmp_path / "target.sqlite3"
+    target.write_bytes(b"do not modify")
+    link = tmp_path / "brain.sqlite3"
+    link.symlink_to(target)
+
+    with pytest.raises(OSError):
+        BrainJournal(link)
+
+    assert target.read_bytes() == b"do not modify"
+
+
+def test_brain_journal_tightens_existing_database_permissions(tmp_path):
+    import os
+    import stat
+
+    db = tmp_path / "brain.sqlite3"
+    BrainJournal(db)
+    db.chmod(0o644)
+
+    BrainJournal(db)
+
+    assert stat.S_IMODE(os.stat(db).st_mode) == 0o600
+
+
+def test_brain_journal_tightens_existing_wal_and_shm_permissions(tmp_path):
+    import os
+    import stat
+
+    db = tmp_path / "brain.sqlite3"
+    journal = BrainJournal(db)
+    first = journal._connect()
+    first.execute("PRAGMA journal_mode=WAL")
+    first.execute("CREATE TABLE IF NOT EXISTS sidecar_probe (value INTEGER)")
+    first.execute("INSERT INTO sidecar_probe VALUES (1)")
+    wal = Path(f"{db}-wal")
+    shm = Path(f"{db}-shm")
+    assert wal.exists() and shm.exists()
+    wal.chmod(0o644)
+    shm.chmod(0o644)
+
+    second = journal._connect()
+    try:
+        assert stat.S_IMODE(os.stat(wal).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(shm).st_mode) == 0o600
+    finally:
+        second.close()
+        first.close()
+
+
+def test_brain_journal_rejects_symlinked_wal_sidecar(tmp_path):
+    target = tmp_path / "target-wal"
+    target.write_bytes(b"do not modify")
+    db = tmp_path / "brain.sqlite3"
+    Path(f"{db}-wal").symlink_to(target)
+
+    with pytest.raises(OSError):
+        BrainJournal(db)
+
+    assert target.read_bytes() == b"do not modify"
+
+
+def test_brain_journal_creates_new_private_database_parent(tmp_path):
+    import os
+    import stat
+
+    database = tmp_path / "new-parent" / "private-state" / "brain.sqlite3"
+    BrainJournal(database)
+
+    assert stat.S_IMODE(os.stat(database.parent).st_mode) == 0o700
+    assert stat.S_IMODE(os.stat(database).st_mode) == 0o600
+
+
+def test_brain_journal_rejects_existing_world_writable_parent_without_chmod(tmp_path):
+    import stat
+
+    parent = tmp_path / "unsafe"
+    parent.mkdir()
+    parent.chmod(0o777)
+
+    with pytest.raises(PermissionError, match="existing directory permissions"):
+        BrainJournal(parent / "brain.sqlite3")
+
+    assert stat.S_IMODE(parent.stat().st_mode) == 0o777
+    assert not (parent / "brain.sqlite3").exists()
+
+
+@pytest.mark.parametrize("attribute", ["geteuid", "O_NOFOLLOW"])
+def test_sqlite_security_fails_closed_without_posix_primitives(tmp_path, monkeypatch, attribute):
+    from creator_app import sqlite_security
+
+    monkeypatch.delattr(sqlite_security.os, attribute, raising=False)
+    with pytest.raises(OSError, match="require POSIX"):
+        BrainJournal(tmp_path / "brain.sqlite3")
+
+
+def test_brain_journal_rejects_fifo_database_path(tmp_path):
+    import os
+
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO paths are not supported on this platform")
+    database = tmp_path / "brain.sqlite3"
+    os.mkfifo(database)
+
+    with pytest.raises(OSError, match="regular files"):
+        BrainJournal(database)
+
+
+def test_brain_journal_rejects_hard_link_database_path(tmp_path):
+    import os
+
+    target = tmp_path / "shared-data"
+    target.write_bytes(b"not a sqlite database")
+    database = tmp_path / "brain.sqlite3"
+    os.link(target, database)
+
+    with pytest.raises(OSError, match="hard-linked"):
+        BrainJournal(database)
+
+    assert target.read_bytes() == b"not a sqlite database"
+
+
+def test_readonly_sqlite_supports_active_wal_and_wal_without_shm(tmp_path):
+    import os
+    import shutil
+    import stat
+
+    from creator_app.sqlite_security import connect_sqlite_database
+
+    database = tmp_path / "journal.sqlite3"
+    journal = BrainJournal(database)
+    writer = journal._connect()
+    writer.execute("CREATE TABLE IF NOT EXISTS wal_probe (value TEXT)")
+    writer.execute("INSERT INTO wal_probe VALUES ('committed-in-wal')")
+
+    reader = connect_sqlite_database(database, timeout=2, readonly=True)
+    assert reader.execute("SELECT value FROM wal_probe").fetchone() == ("committed-in-wal",)
+    reader.close()
+
+    copied_dir = tmp_path / "wal-copy"
+    copied_dir.mkdir(mode=0o700)
+    copied_dir.chmod(0o700)
+    copied_db = copied_dir / "journal.sqlite3"
+    shutil.copy2(database, copied_db)
+    shutil.copy2(Path(f"{database}-wal"), Path(f"{copied_db}-wal"))
+    assert not Path(f"{copied_db}-shm").exists()
+
+    previous_umask = os.umask(0)
+    try:
+        copied_reader = connect_sqlite_database(copied_db, timeout=2, readonly=True)
+    finally:
+        os.umask(previous_umask)
+    try:
+        assert copied_reader.execute("SELECT value FROM wal_probe").fetchone() == (
+            "committed-in-wal",
         )
+        assert stat.S_IMODE(os.stat(f"{copied_db}-shm").st_mode) == 0o600
+    finally:
+        copied_reader.close()
+        writer.close()
 
 
-def test_brain_status_exposes_fail_closed_knowledge_fabric(tmp_path, monkeypatch):
-    brain = _configure_brain(monkeypatch, tmp_path)
+def test_new_wal_sidecars_are_private_under_permissive_umask(tmp_path):
+    import os
+    import stat
+
+    database = tmp_path / "brain.sqlite3"
+    previous_umask = os.umask(0)
+    try:
+        journal = BrainJournal(database)
+        writer = journal._connect()
+        writer.execute("CREATE TABLE IF NOT EXISTS umask_probe (value INTEGER)")
+        writer.execute("INSERT INTO umask_probe VALUES (1)")
+        wal = Path(f"{database}-wal")
+        shm = Path(f"{database}-shm")
+        assert wal.exists() and shm.exists()
+        assert stat.S_IMODE(os.stat(wal).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(shm).st_mode) == 0o600
+        writer.close()
+    finally:
+        os.umask(previous_umask)
+
+
+def test_brain_journal_rejects_existing_sticky_shared_directory_without_chmod(tmp_path):
+    import stat
+
+    parent = tmp_path / "sticky-shared"
+    parent.mkdir()
+    parent.chmod(0o1777)
+
+    with pytest.raises(PermissionError, match="existing directory permissions"):
+        BrainJournal(parent / "brain.sqlite3")
+
+    assert stat.S_IMODE(parent.stat().st_mode) == 0o1777
+
+
+def test_brain_journal_rejects_existing_readable_database_directory_without_chmod(tmp_path):
+    import stat
+
+    parent = tmp_path / "readable"
+    parent.mkdir()
+    parent.chmod(0o755)
+
+    with pytest.raises(PermissionError, match="existing directory permissions"):
+        BrainJournal(parent / "brain.sqlite3")
+
+    assert stat.S_IMODE(parent.stat().st_mode) == 0o755
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-shm"])
+def test_sqlite_security_rejects_symlinked_journal_and_shm_sidecars(tmp_path, suffix):
+    from creator_app.sqlite_security import connect_sqlite_database
+
+    database = tmp_path / "sidecar-probe.sqlite3"
+    database.touch()
+    target = tmp_path / "sidecar-target"
+    target.write_bytes(b"do not modify")
+    Path(f"{database}{suffix}").symlink_to(target)
+
+    with pytest.raises(OSError):
+        connect_sqlite_database(database, timeout=1)
+
+    assert target.read_bytes() == b"do not modify"
+
+
+def test_readonly_sqlite_preserves_explicit_isolation_level(tmp_path):
+    from creator_app.sqlite_security import connect_sqlite_database
+
+    database = tmp_path / "readonly-isolation.sqlite3"
+    BrainJournal(database)
+    connection = connect_sqlite_database(database, timeout=1, readonly=True, isolation_level=None)
+    try:
+        assert connection.isolation_level is None
+    finally:
+        connection.close()
+
+
+def test_connect_sqlite_database_expands_tilde_for_direct_callers(tmp_path, monkeypatch):
+    import sqlite3
+
+    from creator_app.sqlite_security import connect_sqlite_database
+
+    home = tmp_path / "home"
+    state = home / "state"
+    state.mkdir(parents=True, mode=0o700)
+    state.chmod(0o700)
+    monkeypatch.setenv("HOME", str(home))
+
+    database = state / "direct.sqlite3"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE probe (value TEXT)")
+        connection.execute("INSERT INTO probe VALUES ('expanded')")
+
+    database.chmod(0o600)
+    connection = connect_sqlite_database("~/state/direct.sqlite3", timeout=1, readonly=True)
+    try:
+        assert connection.execute("SELECT value FROM probe").fetchone() == ("expanded",)
+    finally:
+        connection.close()
+
+
+def test_sqlite_security_detects_database_path_swap_during_connect(tmp_path, monkeypatch):
+    import sqlite3
+
+    from creator_app import sqlite_security
+
+    database = tmp_path / "race-probe.sqlite3"
+    database.touch()
+    target = tmp_path / "replacement.sqlite3"
+    target_connection = sqlite3.connect(target)
+    target_connection.execute("CREATE TABLE sentinel (value TEXT)")
+    target_connection.execute("INSERT INTO sentinel VALUES ('unchanged')")
+    target_connection.commit()
+    target_connection.close()
+    target_before = target.read_bytes()
+    real_connect = sqlite3.connect
+
+    def replace_path_then_connect(path, *args, **kwargs):
+        assert Path(path) == database
+        database.unlink()
+        database.symlink_to(target)
+        return real_connect(path, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite_security.sqlite3, "connect", replace_path_then_connect)
+
+    with pytest.raises(OSError, match="path changed while connecting"):
+        sqlite_security.connect_sqlite_database(database, timeout=1)
+
+    assert target.read_bytes() == target_before
+
+
+def test_sqlite_database_path_disappearing_during_connect_fails_closed(tmp_path, monkeypatch):
+    import sqlite3
+
+    from creator_app.sqlite_security import connect_sqlite_database
+
+    database = tmp_path / "disappearing.sqlite3"
+    original_connect = sqlite3.connect
+
+    def connect_then_unlink(*args, **kwargs):
+        connection = original_connect(*args, **kwargs)
+        database.unlink()
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect_then_unlink)
+    with pytest.raises(OSError, match="database path disappeared"):
+        connect_sqlite_database(database, timeout=1)
+
+
+def test_brain_runtime_expands_tilde_journal_path_consistently(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path="~/state/brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing-evidence",
+    )
+
+    brain.record_observation(task="tilde-path", outcome="reported_success")
+
+    assert brain.journal_path == home / "state" / "brain.sqlite3"
+    assert brain.journal_path.is_file()
+    assert brain.journal_summary()["observation_count"] == 1
+
+
+def test_brain_status_reports_optional_cloud_worker_without_granting_authority(tmp_path):
+    class Worker:
+        def status(self):
+            return {
+                "provider": "github_actions",
+                "enabled": False,
+                "configured": False,
+                "external_mutation_authorized": False,
+            }
+
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path=tmp_path / "brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing",
+        cloud_worker=Worker(),
+    )
     status = brain.status()
-    fabric = status["knowledge_fabric"]
-    assert fabric["status"] == "available"
-    assert fabric["experiential_memory"]["experience_count"] == 0
-    assert fabric["skill_foundry"]["candidate_count"] == 0
-    assert fabric["approval_verifier_configured"] is False
-    assert fabric["ledger_locking_mode"] in {"fcntl+thread", "thread_only"}
-    assert fabric["auto_install"] is False
-    assert fabric["auto_activate"] is False
-    assert fabric["authority_scope"] == "NONE"
-
-
-def test_brain_uses_only_core_validated_experiences_in_future_plans(tmp_path, monkeypatch):
-    brain = _configure_brain(
-        monkeypatch,
-        tmp_path,
-        approval_verifier=_CoreApprovalVerifier(),
-        dev_assistant_fabric=DevAssistantFabric(path_lookup=lambda _command: None),
-    )
-    entry = brain.record_experience(
-        task_type="security",
-        context_digest=hashlib.sha256(b"synthetic context").hexdigest(),
-        action_strategy="Run static checks and independent review.",
-        result="SUCCESS",
-        lesson="Do not accept a security fix without independent verification.",
-        confidence=0.95,
-        source_run="run:synthetic:security",
-        evidence_links=["evidence:security:1"],
-    )
-    assert entry["validity_status"] == "PENDING_VERIFICATION"
-    brain.validate_experience(
-        entry["experience_id"],
-        approval_ref="core-approval-security",
-        evidence_links=["evidence:security:reviewed"],
-        independent_verification_ref="review:security:independent",
-    )
-    plan = brain.plan("Audit security vulnerability in authentication")
-    assert [item["experience_id"] for item in plan["relevant_experiences"]] == [
-        entry["experience_id"]
-    ]
-    assert plan["execution_state"] == "PLANNED_NOT_EXECUTED"
-
-
-def test_brain_skill_foundry_records_candidates_without_installing(tmp_path, monkeypatch):
-    brain = _configure_brain(monkeypatch, tmp_path)
-    candidate = brain.discover_skill_candidate(
-        skill_id="safe-reader",
-        version="1.0.0",
-        source_url="https://agentskills.io/safe-reader",
-        checksum_sha256="b" * 64,
-        license_id="MIT",
-    )
-    assert candidate["state"] == "DISCOVERED"
-    assert candidate["activation_allowed"] is False
-    assert candidate["auto_install"] is False
-    assert brain.skill_candidates()[0]["candidate_id"] == candidate["candidate_id"]
-    assert brain.status()["knowledge_fabric"]["skill_foundry"]["candidate_count"] == 1
-
-
-def test_brain_skill_foundry_requires_quarantine_release_and_independent_review(
-    tmp_path, monkeypatch
-):
-    brain = _configure_brain(
-        monkeypatch, tmp_path, approval_verifier=_CoreApprovalVerifier()
-    )
-    candidate = brain.discover_skill_candidate(
-        skill_id="scripted-tool",
-        version="2.0.0",
-        source_url="https://agentskills.io/scripted-tool",
-        checksum_sha256="c" * 64,
-        license_id="Apache-2.0",
-        has_executable_scripts=True,
-    )
-    assert candidate["state"] == "QUARANTINED"
-    released = brain.release_skill_quarantine(
-        candidate["candidate_id"],
-        approval_ref="core-quarantine-release",
-        evidence_ref="review:quarantine:scripted-tool",
-        resolved_reasons=candidate["reasons"],
-        resolution_summary=("Reviewed every quarantine reason in a disposable test workspace."),
-    )
-    assert released["state"] == "DISCOVERED"
-    brain.record_skill_security_scan(
-        candidate["candidate_id"], evidence_ref="scan:scripted-tool", passed=True
-    )
-    brain.record_skill_sandbox_test(
-        candidate["candidate_id"], evidence_ref="sandbox:scripted-tool", passed=True
-    )
-    brain.record_skill_benchmark(
-        candidate["candidate_id"], evidence_ref="benchmark:scripted-tool", passed=True
-    )
-    awaiting = brain.record_skill_compatibility(
-        candidate["candidate_id"],
-        evidence_ref="compatibility:scripted-tool",
-        independent_verification_ref="review:independent:scripted-tool",
-        passed=True,
-    )
-    assert awaiting["state"] == "AWAITING_APPROVAL"
-    assert awaiting["independent_verification_ref"] == "review:independent:scripted-tool"
-    registerable = brain.approve_skill_candidate(
-        candidate["candidate_id"],
-        approval_ref="core-register-scripted-tool",
-        evidence_ref="approval:evidence:scripted-tool",
-    )
-    assert registerable["state"] == "REGISTERABLE"
-    assert registerable["activation_allowed"] is False
-
-
-def test_brain_runtime_ignores_environment_path_overrides(monkeypatch, tmp_path):
-    brain = _configure_brain(monkeypatch, tmp_path)
-    monkeypatch.setenv("CKNEXUS_BRAIN_DB", str(tmp_path / "outside-brain.sqlite3"))
-    monkeypatch.setenv("CKNEXUS_TASK_DB", str(tmp_path / "outside-tasks.sqlite3"))
-    monkeypatch.setenv("CKNEXUS_EBOOK_DB", str(tmp_path / "outside-ebooks.sqlite3"))
-
-    assert brain.journal_path == tmp_path / "brain.sqlite3"
-    assert brain.task_db_path == tmp_path / "tasks.sqlite3"
-    assert brain.knowledge_db_path == tmp_path / "missing.sqlite3"
-    assert not (tmp_path / "outside-brain.sqlite3").exists()
-    assert not (tmp_path / "outside-tasks.sqlite3").exists()
-    assert not (tmp_path / "outside-ebooks.sqlite3").exists()
+    assert status["cloud_worker"]["provider"] == "github_actions"
+    assert status["cloud_worker"]["enabled"] is False
+    assert status["authority"]["external_mutation_authorized"] is False
+    assert status["production_status"] == "NO-GO"

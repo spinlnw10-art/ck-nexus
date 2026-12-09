@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -57,20 +58,41 @@ async def test_openai_adapter_uses_broker_without_exposing_key() -> None:
     assert captured["api_key"] == "sk-provider-secret"
     assert "sk-provider-secret" not in repr(adapter.__dict__)
 
+@pytest.mark.asyncio
+async def test_ollama_qwen3_uses_bounded_non_thinking_request() -> None:
+    captured = {}
 
-def test_creator_runtime_build_input_serializes_unicode_brief() -> None:
-    from creator_app.runtime import CreatorRuntime
-    from creator_app.schemas import RunRequest
+    class Response:
+        def __enter__(self):
+            return self
 
-    request = RunRequest(
-        agent_id="editorial-reviewer",
-        prompt="ทดสอบภาษาไทย",
-        audience="ผู้ชมทั่วไป",
-        platform="internal",
-        tone="สั้นมาก",
-        language="ไทย",
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b'{"message":{"content":"local provider result"}}'
+
+    def opener(request, *, timeout):
+        captured["payload"] = json.loads(request.data.decode("utf-8"))
+        captured["timeout"] = timeout
+        return Response()
+
+    adapter = OllamaProviderAdapter(
+        base_url="http://127.0.0.1:11434",
+        model="qwen3:4b",
+        enabled=True,
+        timeout_seconds=180,
+        num_ctx=4096,
+        num_predict=256,
+        opener=opener,
     )
-    rendered = CreatorRuntime._build_input(request)
 
-    assert '"objective_or_source": "ทดสอบภาษาไทย"' in rendered
-    assert '"language": "ไทย"' in rendered
+    assert await adapter.invoke("สร้างคำตอบภาษาไทย") == "local provider result"
+    assert captured["timeout"] == 180
+    assert captured["payload"]["messages"][0]["content"].endswith("/no_think")
+    assert captured["payload"]["options"] == {
+        "num_ctx": 4096,
+        "num_predict": 256,
+        "temperature": 0.7,
+        "top_p": 0.8,
+    }

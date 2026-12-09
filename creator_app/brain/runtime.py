@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -15,7 +16,6 @@ from creator_app.dev_assistants.orchestrator import DevAssistantFabric
 from creator_app.expert_fabric import ExpertRouter
 from creator_app.n8n_intelligence.learning import AgentLearningMemory
 
-from . import journal as brain_journal
 from .journal import BrainJournal
 
 BRAIN_ROOT = Path(__file__).resolve().parents[2]
@@ -32,18 +32,33 @@ class BrainRuntime:
     def __init__(
         self,
         *,
+        root=None,
+        journal_path=None,
+        task_db_path=None,
+        knowledge_db_path=None,
+        evidence_dir=None,
         orchestrator=None,
+        cloud_worker=None,
         expert_router=None,
         dev_assistant_fabric=None,
         approval_verifier: CoreApprovalVerifier | None = None,
     ):
-        self.root = BRAIN_ROOT
+        self.root = Path(root) if root is not None else BRAIN_ROOT
         self.catalog_path = self.root / "config" / "capability_catalog.json"
-        self.journal_path = brain_journal.BRAIN_JOURNAL_PATH
-        self.task_db_path = TASK_DATABASE_PATH
-        self.knowledge_db_path = KNOWLEDGE_DATABASE_PATH
-        self.evidence_dir = EVIDENCE_DIRECTORY
+        self.journal_path = Path(
+            journal_path or os.getenv("CKNEXUS_BRAIN_DB", self.root / ".state" / "brain.sqlite3")
+        ).expanduser()
+        self.task_db_path = Path(
+            task_db_path
+            or os.getenv("CKNEXUS_TASK_DB", self.root / ".state" / "control-plane.sqlite3")
+        ).expanduser()
+        self.knowledge_db_path = Path(
+            knowledge_db_path
+            or os.getenv("CKNEXUS_EBOOK_DB", "/var/lib/cknexus-knowledge/ebooks.sqlite3")
+        ).expanduser()
+        self.evidence_dir = Path(evidence_dir or self.root / "evidence" / "auto_dev")
         self.orchestrator = orchestrator or ControlPlaneOrchestrator()
+        self.cloud_worker = cloud_worker
         self.expert_router = expert_router or ExpertRouter()
         self.dev_assistant_fabric = dev_assistant_fabric or DevAssistantFabric()
         self.fabric_ledger_path = FABRIC_LEDGER_PATH
@@ -110,7 +125,7 @@ class BrainRuntime:
         journal = {"database_present": self.journal_path.is_file()}
         if self.journal_path.is_file():
             try:
-                journal.update(BrainJournal().summary(limit=3))
+                journal.update(BrainJournal(self.journal_path).summary(limit=3))
             except (OSError, ValueError):
                 journal["status"] = "unavailable"
         else:
@@ -154,6 +169,11 @@ class BrainRuntime:
             "task_queue": tasks,
             "knowledge": {**knowledge, "retrieval_mode": "lexical", "rights_gated_ingestion": True},
             "learning_journal": journal,
+            "cloud_worker": (
+                self.cloud_worker.status()
+                if self.cloud_worker is not None
+                else {"provider": "github_actions", "enabled": False, "configured": False}
+            ),
             "learning": {
                 "status": "evidence_derived",
                 "raw_prompts_stored": False,
@@ -219,10 +239,10 @@ class BrainRuntime:
         return AgentLearningMemory(self.evidence_dir, max_records=20).context_for(task)
 
     def record_observation(self, **kwargs):
-        return BrainJournal().record_observation(**kwargs)
+        return BrainJournal(self.journal_path).record_observation(**kwargs)
 
     def propose_improvement(self, **kwargs):
-        return BrainJournal().propose_improvement(**kwargs)
+        return BrainJournal(self.journal_path).propose_improvement(**kwargs)
 
     def journal_summary(self):
         if not self.journal_path.is_file():
@@ -231,7 +251,7 @@ class BrainRuntime:
                 "pending_improvement_candidates": 0,
                 "raw_prompts_or_outputs_stored": False,
             }
-        return BrainJournal().summary()
+        return BrainJournal(self.journal_path).summary()
 
     def record_experience(self, **kwargs):
         return self.experiential_memory.record_experience(**kwargs).as_dict()
@@ -271,6 +291,21 @@ class BrainRuntime:
 
     def approve_skill_candidate(self, candidate_id, **kwargs):
         return self.skill_foundry.approve(candidate_id, **kwargs).as_dict()
+
+    def cloud_worker_status(self):
+        if self.cloud_worker is None:
+            return {"provider": "github_actions", "enabled": False, "configured": False}
+        return self.cloud_worker.status()
+
+    def dispatch_cloud_worker(self, *, task_kind, subject_sha):
+        if self.cloud_worker is None:
+            raise RuntimeError("cloud worker adapter is not configured")
+        return self.cloud_worker.dispatch(task_kind=task_kind, subject_sha=subject_sha)
+
+    def cloud_worker_result(self, *, request_id):
+        if self.cloud_worker is None:
+            raise RuntimeError("cloud worker adapter is not configured")
+        return self.cloud_worker.get_result(request_id=request_id)
 
     def knowledge_search(self, query, *, limit=8):
         if not isinstance(query, str) or not query.strip():
