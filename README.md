@@ -14,9 +14,11 @@ CK-NEXUS is one platform with one canonical application runtime. **Agnes** is it
 
 **Source of truth:** the committed gate evidence JSON files under `evidence/`: `Q10_DEPENDENCY_AUDIT.json`, `Q11_OPENAI_LIVE.json`, `Q12_CGROUP_V2.json`, `Q13_POSTGRES_DR.json`, `Q14_OBSERVABILITY_ALERT.json`, `Q15_CLEAN_MACHINE.json`, and both `Q16_PRODUCTION_IMAGE.json` plus `Q16_RUNTIME_LICENSE_SUMMARY.json`. Badge semantics are fail-closed and status-aware: `PASS` = 100%, `PASS_CANDIDATE` = 75%, `NOT_STARTED` = 0%; `FAIL`, `BLOCKED`, `NOT_VERIFIED`, `STALE`, and `UNKNOWN` are shown as explicit labels, never disguised as percentages. Evidence is marked STALE when its source commit is missing, its recorded source tree differs, or runtime-path changes exist between source_sha and current HEAD. Combined group status uses the most conservative member status. A group index is the rounded arithmetic mean of member indexes only when every member gate has a defensible numeric index (for example, 75% and 100% produce 88%); otherwise no percentage is shown. The release decision remains **NO-GO** until the mandatory gates are independently verified.
 
-## Latest engineering status — 2026-11-26
+## Latest engineering status — updated 2026-12-08
 
-This is a dated engineering snapshot, not a live Production-health claim.
+This is a dated engineering snapshot, not a live Production-health claim. Rows marked
+2026-12-07 or later are newer than the original 2026-11-26 snapshot; older rows still
+describe the 2026-11-26 state.
 
 | Area | Verified status |
 |---|---|
@@ -27,7 +29,7 @@ This is a dated engineering snapshot, not a live Production-health claim.
 | Quality / security checks | Ruff checks, changed-file format check, `git diff --check`, and the documented Bandit reviewed-finding gate passed for the recorded scope. |
 | MCP smoke test | Local Streamable HTTP initialize and tools/list returned HTTP 200; 35 tools were listed, including 3 GitLab Duo tools. Duo readiness correctly remained `ready=false` / `configured=false`; the smoke-test server was stopped. |
 | Live integration | No live GitLab Duo dispatch was attempted. The target GitLab project remains empty; trusted Core bindings, broker credential, workflow definitions, and approved privilege IDs are still prerequisites. |
-| Production release | **NO-GO.** No gate bypass, merge, credential provisioning, or deployment was performed. Q10–Q16 release evidence remains mandatory. |
+| Production release | **NO-GO.** No gate bypass, credential provisioning, or deployment was performed. PR #421 and #422 were merged through the normal review gate, which is not a Production approval. Q10–Q16 release evidence remains mandatory. |
 
 Use the [CK-NEXUS web workspace](creator_app/web/index.html), [PR #421](https://github.com/spinlnw10-art/ck-nexus/pull/421), [PR #420](https://github.com/spinlnw10-art/ck-nexus/pull/420), and [Release Status](RELEASE_STATUS.md) for the supporting evidence. The dated test results above do not certify a newer commit or a live runtime.
 
