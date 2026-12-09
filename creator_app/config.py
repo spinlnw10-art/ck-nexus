@@ -99,6 +99,7 @@ class Settings:
     connector_registry_path: Path = RUNTIME_ROOT / "data" / "connector-registry.json"
     connector_evidence_path: Path = RUNTIME_ROOT / "data" / "connector-evidence.jsonl"
     connector_timeout_seconds: int = 8
+    development_status_root: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -165,6 +166,7 @@ class Settings:
             connector_evidence_path = runtime_root / connector_evidence_path
 
         configured = cls(
+            development_status_root=runtime_root if configured_root else None,
             environment=(
                 os.getenv("CKNEXUS_ENVIRONMENT", "development").strip().lower() or "development"
             ),
