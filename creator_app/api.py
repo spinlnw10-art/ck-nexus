@@ -41,7 +41,6 @@ from creator_app.connector_fabric import (
     OpenAPIClient,
 )
 from creator_app.connector_fabric.security import EndpointSecurityError
-from creator_app.council_authority.runtime_binding import build_omni_context_factory
 from creator_app.credential_broker import CredentialBroker, CredentialId
 from creator_app.credential_vault import build_credential_vault
 from creator_app.dev_team import DevTeamRuntime
@@ -169,6 +168,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         credential_broker=credential_broker,
     )
     agnes_skill_file = FilePath(__file__).resolve().parent / "skills" / "agnes" / "SKILL.md"
+    from creator_app.council_authority.runtime_binding import build_omni_context_factory
+
     omni_context_factory = build_omni_context_factory(
         runtime_data_dir=resolved_settings.agnes_ledger_path.parent
     )
