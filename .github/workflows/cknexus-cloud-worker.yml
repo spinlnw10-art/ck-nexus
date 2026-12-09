@@ -71,6 +71,9 @@ jobs:
         with:
           python-version: '3.12'
 
+      # CodeQL alert 344 (cache poisoning via untrusted code) is dismissed as an accepted
+      # risk: this job is owner-dispatched, runs with `contents: read`, has no cache step,
+      # and re-verifies the checked-out commit against the requested SHA.
       - name: Install locked development environment
         if: inputs.task_kind == 'tests' || inputs.task_kind == 'full_validation' || inputs.task_kind == 'security'
         shell: bash
