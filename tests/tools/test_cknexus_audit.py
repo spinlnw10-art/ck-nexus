@@ -105,7 +105,8 @@ class AuditTests(unittest.TestCase):
             marker_bytes = bytes((45, 45, 45, 45, 45, 66, 69, 71, 73, 78,
                                   32, 80, 82, 73, 86, 65, 84, 69, 32, 75,
                                   69, 89, 45, 45, 45, 45, 45, 10))
-            fixture_bytes = marker_bytes + (b"x" * 32) + bytes((10,))
+            secret_text = "very-" + "secret-material"
+            fixture_bytes = marker_bytes + secret_text.encode() + (b"x" * 32) + bytes((10,))
             (root / "private.pem").write_bytes(fixture_bytes)
             report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
             self.assertEqual(report["decision"], "REVIEW_REQUIRED")
