@@ -27,17 +27,12 @@ def test_output_path_defaults_to_repository_data(monkeypatch) -> None:
     assert fresh.OUTPUT == fresh.ROOT / "data" / "dev_status.json"
 
 
-def test_output_path_ignores_environment_override_outside_repository(monkeypatch) -> None:
-    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", "/tmp/attacker-controlled.json")
+def test_output_path_ignores_environment_override(monkeypatch, tmp_path) -> None:
+    target = tmp_path / "attacker-controlled.json"
+    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(target))
     fresh = load_fresh_collector()
     assert fresh.OUTPUT == fresh.ROOT / "data" / "dev_status.json"
-
-
-def test_output_path_allows_environment_override_inside_repository(monkeypatch, tmp_path) -> None:
-    fresh = load_fresh_collector()
-    target = fresh.ROOT / "data" / "dev_status-alt.json"
-    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(target))
-    assert load_fresh_collector().OUTPUT == target.resolve()
+    assert str(target) not in str(fresh.OUTPUT)
 
 
 def test_collector_command_success_json(monkeypatch) -> None:

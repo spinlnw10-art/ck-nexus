@@ -45,10 +45,11 @@ Use the [CK-NEXUS web workspace](creator_app/web/index.html), [PR #421](https://
 | Prepare a release | [Release Status](RELEASE_STATUS.md) · [Release Checklist](docs/RELEASE_CHECKLIST.md) · [Q10–Q16 Contract](docs/Q10_Q16_CLOSURE_CONTRACT.md) |
 | Prepare customer delivery | [Seller Checklist](docs/SELLER_CHECKLIST.md) |
 
-For an installed Creator App, set `CKNEXUS_HOME` to its runtime directory and set the
-collector's `CKNEXUS_DEV_STATUS_FILE` to the absolute path of
-`$CKNEXUS_HOME/data/dev_status.json`. A source checkout uses `data/dev_status.json`
-in the checkout by default for both processes.
+For an installed Creator App, set `CKNEXUS_HOME` to its runtime directory. The collector
+always writes `data/dev_status.json` inside its own source checkout and ignores
+`CKNEXUS_DEV_STATUS_FILE`, so an environment variable cannot move the snapshot. The reader
+loads `$CKNEXUS_HOME/data/dev_status.json`; keep `CKNEXUS_HOME` on the same checkout as the
+collector.
 
 ## What CK-NEXUS provides
 
