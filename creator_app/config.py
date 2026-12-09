@@ -48,6 +48,8 @@ class Settings:
     ollama_enabled: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
+    ollama_num_ctx: int = 4096
+    ollama_num_predict: int = 256
     database_url: str = ""
     session_database_url: str = ""
     database_path: Path = RUNTIME_ROOT / "data" / "cknexus.db"
@@ -97,6 +99,7 @@ class Settings:
     connector_registry_path: Path = RUNTIME_ROOT / "data" / "connector-registry.json"
     connector_evidence_path: Path = RUNTIME_ROOT / "data" / "connector-evidence.jsonl"
     connector_timeout_seconds: int = 8
+    development_status_root: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -163,6 +166,7 @@ class Settings:
             connector_evidence_path = runtime_root / connector_evidence_path
 
         configured = cls(
+            development_status_root=runtime_root if configured_root else None,
             environment=(
                 os.getenv("CKNEXUS_ENVIRONMENT", "development").strip().lower() or "development"
             ),
@@ -205,6 +209,12 @@ class Settings:
                 or "http://127.0.0.1:11434"
             ),
             ollama_model=os.getenv("OLLAMA_MODEL", "").strip(),
+            ollama_num_ctx=_as_int(
+                os.getenv("CKNEXUS_OLLAMA_NUM_CTX"), default=4096, minimum=2048, maximum=8192
+            ),
+            ollama_num_predict=_as_int(
+                os.getenv("CKNEXUS_OLLAMA_NUM_PREDICT"), default=256, minimum=64, maximum=1024
+            ),
             database_url=database_url,
             session_database_url=session_database_url,
             database_path=database_path,
