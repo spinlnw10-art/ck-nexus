@@ -16,7 +16,31 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "data/dev_status.json"
+DEFAULT_OUTPUT = ROOT / "data/dev_status.json"
+
+
+def resolve_output() -> Path:
+    """Return the snapshot path, ignoring any override outside ``ROOT/data``.
+
+    ``CKNEXUS_DEV_STATUS_FILE`` is documented for installed deployments, so it stays
+    supported. A value that resolves outside the repository ``data`` directory (for
+    example ``/tmp/attacker-controlled.json``) is ignored, because the collector must
+    not write wherever an environment variable points.
+    """
+    raw = os.getenv("CKNEXUS_DEV_STATUS_FILE")
+    if not raw:
+        return DEFAULT_OUTPUT
+    try:
+        candidate = Path(raw).expanduser().resolve()
+        allowed = (ROOT / "data").resolve()
+    except (OSError, RuntimeError):
+        return DEFAULT_OUTPUT
+    if candidate == allowed or allowed in candidate.parents:
+        return candidate
+    return DEFAULT_OUTPUT
+
+
+OUTPUT = resolve_output()
 TIMEOUT = 20
 SECRET_PATTERNS = (
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*"),
