@@ -40,7 +40,7 @@ SECRET_PATTERNS = _COMMON_SECRET_PATTERNS + [
 # dotenv values are usually unquoted, so env files accept a bare assignment.
 DOTENV_SECRET_PATTERNS = _COMMON_SECRET_PATTERNS + [
     ("generic_api_key_assignment", re.compile(
-        rb"""(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret)\b\s*[:=]\s*['"]?[A-Za-z0-9_./+=-]{20,}"""
+        rb"(?im)^\s*(?:export\s+)?[A-Za-z0-9_]*(?:api[_-]?key|access[_-]?token|client[_-]?secret)[A-Za-z0-9_]*\s*[:=]\s*['\"]?(?!(?:replace|change|your|example|placeholder|dummy|todo|xxx))[A-Za-z0-9_./+=-]{20,}"
     )),
 ]
 TEXT_SUFFIXES = {
@@ -153,6 +153,8 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                                 while True:
                                     chunk = member.read(READ_CHUNK)
                                     if not chunk:
+                                        if written != info.file_size:
+                                            raise zipfile.BadZipFile("declared_size_mismatch")
                                         break
                                     written += len(chunk)
                                     if written > info.file_size:
@@ -240,7 +242,10 @@ def _read_fd(fd: int, expected: os.stat_result, max_file_bytes: int,
     if should_scan_text(rel, raw):
         if total > SECRET_SCAN_LIMIT:
             errors.append({"path": rel, "error": "secret_scan_size_limit_exceeded"})
-        is_dotenv = Path(rel).name == ".env" or Path(rel).name.startswith(".env.")
+        name = Path(rel).name
+        # Templates (.env.example) hold documented placeholders, so they keep the
+        # strict rule set; real env files get the bare-assignment rule.
+        is_dotenv = (name == ".env" or name.startswith(".env.")) and not name.endswith(".example")
         patterns = DOTENV_SECRET_PATTERNS if is_dotenv else SECRET_PATTERNS
         for kind, pattern in patterns:
             if pattern.search(raw):

@@ -9,7 +9,7 @@ A read-only repository inventory and ZIP evidence auditor using the Python stand
 - Records directory traversal, open, and read errors; incomplete inventory always requires review.
 - Computes SHA-256 and byte counts for files within configured limits and identifies byte-identical duplicates.
 - Inspects ZIP archives without extracting them, including POSIX/Windows traversal paths, symlink/special entries, encryption, CRC/decompression errors, entry count, total uncompressed size, and suspicious compression ratios.
-- Scans selected text formats including PEM and KEY files for high-risk secret markers. Secret values are never included in evidence.
+- Scans selected text formats including PEM and KEY files, dotenv files and extensionless key names for high-risk secret markers. Secret values are never included in evidence.
 - Writes report and manifest atomically to fixed file names, replacing any existing file. The output directory must be a real directory, never a symlink. The manifest hash is computed from the exact report bytes written.
 - Uses no network access, credentials, subprocesses, third-party Python packages, archive extraction, deletion, Git mutation, merge, or deployment.
 
@@ -17,6 +17,7 @@ A read-only repository inventory and ZIP evidence auditor using the Python stand
 
 - Python 3.10+
 - Standard library only
+- POSIX system (Linux, macOS): the inventory uses `os.fwalk`
 
 From the repository root:
 

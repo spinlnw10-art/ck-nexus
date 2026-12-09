@@ -105,13 +105,13 @@ class AuditTests(unittest.TestCase):
             marker_bytes = bytes((45, 45, 45, 45, 45, 66, 69, 71, 73, 78,
                                   32, 80, 82, 73, 86, 65, 84, 69, 32, 75,
                                   69, 89, 45, 45, 45, 45, 45, 10))
-            secret_text = "very-" + "secret-material"
-            fixture_bytes = marker_bytes + secret_text.encode() + (b"x" * 32) + bytes((10,))
+            probe_text = "cknexus-" + "redaction-probe"
+            fixture_bytes = marker_bytes + probe_text.encode() + (b"x" * 32) + bytes((10,))
             (root / "private.pem").write_bytes(fixture_bytes)
             report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
             self.assertEqual(report["decision"], "REVIEW_REQUIRED")
             self.assertEqual(report["secret_findings"][0]["kind"], "private_key")
-            self.assertNotIn("very-secret-material", json.dumps(report))
+            self.assertNotIn(probe_text, json.dumps(report))
 
     def test_symlink_and_special_files_are_not_silently_omitted(self):
         if not hasattr(os, "symlink"):
@@ -229,6 +229,28 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(report["decision"], "REVIEW_REQUIRED")
             self.assertEqual(report["secret_findings"][0]["kind"],
                              "generic_api_key_assignment")
+
+    def test_prefixed_dotenv_key_is_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            assignment = "OPENAI_API_" + "KEY=abcdefghijklmnopqrstuvwx" + chr(10)
+            (root / ".env").write_text(assignment, encoding="utf-8")
+            report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
+            self.assertEqual(report["decision"], "REVIEW_REQUIRED")
+            self.assertEqual(report["secret_findings"][0]["path"], ".env")
+
+    def test_dotenv_example_template_uses_strict_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            (root / ".env.example").write_text(
+                "OPENAI_API_" + "KEY=replace-with-your-own-key" + chr(10),
+                encoding="utf-8",
+            )
+            report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
+            self.assertEqual(report["decision"], "PASS")
+            self.assertEqual(report["secret_findings"], [])
 
     def test_zip_entry_with_embedded_nul_is_unsafe(self):
         with tempfile.TemporaryDirectory() as tmp:
