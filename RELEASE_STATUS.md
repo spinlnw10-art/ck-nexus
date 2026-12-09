@@ -8,8 +8,8 @@ Decision: **NO-GO FOR PRODUCTION CLAIMS**
 
 | Item | Value | Source |
 |---|---|---|
-| `main` | `8b27c830812a6d51aae404cbc981ccd752216c4cb` — `fix(n8n-intelligence): support SQLite 3.34 timestamp functions (#464)` | branches/main |
-| CI on `main` | `test` success · CodeQL success · SonarCloud cancelled | check-runs |
+| `main` | `8b27c830812a6d51aae404cbc981ccd7522164cb` — `fix(n8n-intelligence): support SQLite 3.34 timestamp functions (#464)` | branches/main |
+| CI on `main` | `test` success · `preflight` success · CodeQL success · SonarCloud cancelled · `attack-regression` NOT VERIFIED on this commit (pull-request-only trigger) | check-runs |
 | Branch protection | `enforce_admins` true · 1 required review · required checks `test`, `preflight`, `attack-regression` | protection API |
 | Open pull requests | 116 | search API |
 | Open issues | 32 | search API |

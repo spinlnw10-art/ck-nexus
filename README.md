@@ -20,8 +20,8 @@ This is a dated engineering snapshot, not a live Production-health claim.
 
 | Area | Verified status |
 |---|---|
-| Governed GitLab Duo dispatcher | [PR #421](https://github.com/spinlnw10-art/ck-nexus/pull/421) is open; all 7 GitHub Actions workflows passed on head `86cd16b3c910dc71d19bbdcc954a4cbeae2a619b`; all 3 CodeRabbit review threads are resolved; Copilot review remains outstanding because the API returned HTTP 422 `ACTOR_INELIGIBLE` for both the repository owner and a push-enabled collaborator; no bypass is configured. |
-| Homepage / status documentation | [PR #422](https://github.com/spinlnw10-art/ck-nexus/pull/422) updates the homepage, README, and release status; all 3 GitHub Actions workflows passed on latest head `f3fa5bd0638100b9a6354adabc8fe6039c434f6d`; CodeQL and all 3 language-analysis jobs passed; CodeRabbit was skipped and SonarCloud cancelled. PR remains open and blocked by the repository-required Copilot review eligibility gate. |
+| Governed GitLab Duo dispatcher | [PR #421](https://github.com/spinlnw10-art/ck-nexus/pull/421) is **merged** (2026-12-07); all 7 GitHub Actions workflows passed on head `86cd16b3c910dc71d19bbdcc954a4cbeae2a619b`; all 3 CodeRabbit review threads were resolved before the merge. |
+| Homepage / status documentation | [PR #422](https://github.com/spinlnw10-art/ck-nexus/pull/422) is **merged** (2026-12-07); all 3 GitHub Actions workflows passed on head `f3fa5bd0638100b9a6354adabc8fe6039c434f6d`; CodeQL and all 3 language-analysis jobs passed; CodeRabbit was skipped and SonarCloud cancelled. |
 | CK-NEXUS Core bootstrap | [PR #420](https://github.com/spinlnw10-art/ck-nexus/pull/420) is open and stacked on PR #421; it is not merged. |
 | Automated tests | Targeted suite: 45 passed on Termux and 45 passed on independent Ubuntu. Full Ubuntu suite: 1,026 passed, 2 skipped, 15 warnings. |
 | Quality / security checks | Ruff checks, changed-file format check, `git diff --check`, and the documented Bandit reviewed-finding gate passed for the recorded scope. |
