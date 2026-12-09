@@ -35,6 +35,33 @@ The detailed historical evidence below is retained for traceability. Older commi
 
 **Before any Q10–Q16 run:** recalculate the exact candidate commit, source tree, and runtime/deployment subject from the latest `main`. The hashes above are a dated evidence snapshot, not an evergreen pointer to the latest branch head.
 
+## Local verification — 2026-12-03 (local commit `c40c97b`)
+
+Local execution record on an unmerged, unpushed commit. It is **not** a release-candidate subject, not independent review, and it **changed no Q10–Q16 gate state**.
+
+Verification subject: commit `c40c97b03f7930226b2f14aaa0ac198e8e8c5b8d`, tree `3839f801279b8ad73f265a4458a09d95ad15c846`, runtime-path subject manifest `0f7694cb006a34678087178cda1181c6e8831b52cbf27f3127a4bdaf7a6deb72` (the same `git ls-tree -r` path set the Q10 workflow hashes). The commit exists only on the local verification branch; this status update is a separate documentation-only change.
+
+Changes under test: `gateway/errors.py` no longer declares `GatewayError` as a frozen dataclass (Starlette ≥ 1.10 clears `exc.__traceback__` after handling a request, a frozen dataclass rejects that assignment, and a handled 403 became an unhandled `TypeError`); `tests/test_r9_gateway_canonical.py` adds a version-independent regression for that cleanup; `tests/test_agnes_execution_kernel_phase3.py` verifies the cgroup v2 doctor against the host's real cgroup version instead of asserting cgroup v2 unconditionally.
+
+Command results on Python 3.12.3, with the verification host reported by the cgroup doctor as cgroup v1:
+
+- `python -m pytest -q` on `uv.lock` versions (FastAPI 0.141.1 / Starlette 1.3.1): **989 passed, 2 skipped, 0 failed**.
+- `python -m pytest -q` on FastAPI 0.165.0 / Starlette 1.10.0: **989 passed, 2 skipped, 0 failed** (the traceback-cleanup path passes on both).
+- `UV_INDEX_URL=https://pypi.org/simple python scripts/release_check.py`: **14/14 PASS, exit 0** (that variable is required by the dependency-closure gate).
+- `ruff check .`, Bandit (medium+), and `pip-audit`: **PASS**, no accepted findings.
+- `python -m creator_app.unified`: `/health` 200, `/api/status` 200, `/docs` 200, `/development` 200, `/api/dev-status` 401 without a token and 200 with one, `/metrics` emits `ckn_*` series.
+- `CKNEXUS_ACCESS_TOKEN=… python scripts/p0_observability_check.py`: **`P0-OBS-001 CHECK PASS`** against that running instance. This is the metric check only; Q14 still needs captured operator alert delivery.
+
+CI-parity runs of the three required branch-protection checks, using the same commands as `ci.yml`, `security-attack-regression.yml`, and `ai-factory-preflight.yml`, in an environment synced from `uv.lock` with `uv sync --all-extras --dev --frozen` (local `uv` 0.13.12; the Dockerfile pins 0.12.4):
+
+- `test`: `uv lock --check` PASS; frozen sync PASS; `import aiosqlite,asyncpg,psycopg,redis` → `Q04 PASS`; compileall PASS; Ruff PASS; the reviewed-finding Bandit gate reported `blocking=[]` with its exact reviewed hashes unchanged; `scripts/secret_scan.py` PASS on 870 tracked files; portable regression **968 passed, 2 skipped, 0 failed**.
+- `attack-regression`: static gates PASS; `pip-audit` found no vulnerabilities (the local editable package is skipped by `pip-audit`); a runtime started from `.venv/bin/ck-nexus`; `scripts/security_attack_regression.py` passed **19/19, `tests_failed=0`**. Its own output keeps issues #65 (DNS-rebinding/TOCTOU SSRF peer binding) and #66 (attachment content/magic validation) as open remediation.
+- `preflight`: `scripts/ai_factory_preflight.py` returned `READY_FOR_DETERMINISTIC_GATES` with `git` and `python` available. That run needed a temporary `python` shim because this host installs only `python3`; the workflow's runner provides `python`. The deterministic step then reported **39 passed** on `tests/test_omni_runtime_binding.py` and `tests/test_agnes_execution_kernel_phase1.py`, and `ai_factory_score.py` produced its score evidence from the workflow's metric fixture.
+
+These are local equivalents only: they exercise the same commands and code paths on this host, not GitHub-hosted runner behaviour, artifact upload, required-check status on a PR, or any production evidence.
+
+Still blocked and unchanged: Q10 independent human review, Q11 live-provider sentinel (no staging `OPENAI_API_KEY`), Q12 delegated cgroup v2 (host is cgroup v1), Q13 PostgreSQL DR, Q14 operator alert receipt, Q15 clean-machine deployment, and Q16 final convergence. The verification host has no Docker, PostgreSQL, or Redis, so no deployment, live-provider, or clean-machine evidence was produced.
+
 ## Release decision
 
 **NO-GO FOR PRODUCTION.** PR #380 added public feedback intake/triage, updated the CK-NEXUS product homepage, and hardened the `/api/dev-status` snapshot path. These changes do not close any Q10–Q16 release gate and do not authorize Production promotion.
