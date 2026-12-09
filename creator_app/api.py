@@ -25,6 +25,7 @@ from fastapi import (
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
+from creator_app.access_guard import enforce_access_token, is_runtime_secret
 from creator_app.agnes_runtime import AgnesNervousSystem, AgnesPolicy
 from creator_app.catalog import get_agent_spec, list_agent_cards
 from creator_app.config import Settings
@@ -96,6 +97,7 @@ from services.email_gateway.schemas import (
 )
 
 WEB_DIR = FilePath(__file__).resolve().parent / "web"
+DEFAULT_DEVELOPMENT_STATUS_ROOT = FilePath(__file__).resolve().parents[1]
 SESSION_ID_PATTERN = r"^[A-Za-z0-9_:-]+$"
 
 
@@ -254,22 +256,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.connector_fabric = connector_fabric
 
     async def require_access_token(
+        request: Request,
         authorization: str | None = Header(default=None),
     ) -> None:
-        expected = resolved_settings.access_token
-        if not expected:
-            return
-        supplied = ""
-        if authorization and authorization.startswith("Bearer "):
-            supplied = authorization.removeprefix("Bearer ").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "error": "UNAUTHORIZED",
-                    "message": "A valid CK-NEXUS access token is required.",
-                },
-            )
+        enforce_access_token(
+            resolved_settings,
+            authorization,
+            request.client.host if request.client else None,
+        )
 
     def require_connector_fabric() -> ConnectorFabric:
         if connector_fabric is None:
@@ -613,8 +607,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"journal_id": journal_id, "events": email_repository.trace_audit(journal_id)}
 
     async def require_feedback_admin(authorization: str | None = Header(default=None)) -> None:
-        expected = resolved_settings.access_token
-        if not expected:
+        expected = resolved_settings.access_token.strip()
+        if not is_runtime_secret(expected):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail={
@@ -1185,7 +1179,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         payload: AgnesApprovalRequest,
         _: None = Depends(require_access_token),
     ) -> dict[str, object]:
-        if not resolved_settings.access_token:
+        if not is_runtime_secret(resolved_settings.access_token):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail={
@@ -1383,7 +1377,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/dev-status", dependencies=[Depends(require_access_token)])
     async def development_status_snapshot() -> JSONResponse:
         """Serve the collector snapshot only; never execute host commands in a request."""
-        status_path = FilePath(__file__).resolve().parents[1] / "data" / "dev_status.json"
+        snapshot_root = resolved_settings.development_status_root
+        if snapshot_root is None:
+            snapshot_root = DEFAULT_DEVELOPMENT_STATUS_ROOT
+        status_path = snapshot_root / "data" / "dev_status.json"
         try:
             payload = json.loads(status_path.read_text(encoding="utf-8"))
             if (
