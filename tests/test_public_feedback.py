@@ -159,6 +159,9 @@ def test_staging_requires_access_token_at_startup(tmp_path: Path):
         database_path=tmp_path / "staging-no-token.db",
         mock_ai=True,
         access_token="",
+        # main decides exposure from the bind address, so a reachable staging bind
+        # must fail closed without a token even on loopback-only development defaults.
+        bind_host="0.0.0.0",
     )
     try:
         create_app(settings)

@@ -41,6 +41,8 @@ _EXEC_MAGIC = (
 )
 _TEXT_CONTROLS = frozenset({9, 10, 12, 13})
 _ZIP_BASED = {".docx", ".xlsx", ".zip"}
+_OOXML_MARKER = "[Content_Types].xml"
+_OOXML_BASED = {".docx", ".xlsx"}
 _TEXT_EXTENSIONS = {".csv", ".txt"}
 
 
@@ -138,13 +140,28 @@ def _sha256(path: Path) -> str:
 
 
 def _zip_policy(
-    path: Path, *, max_entries: int, max_uncompressed_bytes: int, max_ratio: float
+    path: Path,
+    *,
+    max_entries: int,
+    max_uncompressed_bytes: int,
+    max_ratio: float,
+    require_ooxml: bool = False,
 ) -> tuple[bool, str]:
+    """Validate archive structure and bomb limits for every zip-based type.
+
+    ``.docx``/``.xlsx`` are zip containers, so they take the same limits as
+    ``.zip``; otherwise a bomb only has to be renamed to an Office extension to
+    bypass the ratio check. OOXML parts must also carry ``[Content_Types].xml``.
+    Nested archives are rejected rather than inspected because their own
+    compression ratio is invisible to this outer check.
+    """
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
             if len(infos) > max_entries:
                 return False, "zip_too_many_entries"
+            if require_ooxml and _OOXML_MARKER not in {info.filename for info in infos}:
+                return False, "zip_missing_ooxml_marker"
             total_compressed = 0
             total_uncompressed = 0
             for info in infos:
@@ -155,6 +172,14 @@ def _zip_policy(
                 total_uncompressed += info.file_size
                 if total_uncompressed > max_uncompressed_bytes:
                     return False, "zip_uncompressed_limit"
+                if not info.is_dir() and info.file_size > 0:
+                    try:
+                        with archive.open(info) as handle:
+                            member_head = handle.read(4)
+                    except (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
+                        return False, "zip_member_unreadable"
+                    if member_head.startswith(_ZIP_MAGIC):
+                        return False, "zip_nested_archive"
             if total_uncompressed / max(1, total_compressed) > max_ratio:
                 return False, "zip_compression_ratio"
     except zipfile.BadZipFile:
@@ -201,15 +226,21 @@ def scan_attachment(
         return AttachmentScanResult(
             False, "QUARANTINE", "content_signature_mismatch", digest, size, extension, detected
         )
-    if extension == ".zip":
+    if extension in _ZIP_BASED:
         safe, reason = _zip_policy(
             path,
             max_entries=max_zip_entries,
             max_uncompressed_bytes=max_zip_uncompressed_bytes,
             max_ratio=max_zip_ratio,
+            require_ooxml=extension in _OOXML_BASED,
         )
         if not safe:
             return AttachmentScanResult(
                 False, "QUARANTINE", reason, digest, size, extension, detected
             )
+    if _sha256(path) != digest:
+        # The bytes that were scanned must still be the bytes being released.
+        return AttachmentScanResult(
+            False, "QUARANTINE", "content_changed_during_scan", digest, size, extension, detected
+        )
     return AttachmentScanResult(True, "CLEAN", "allowlisted", digest, size, extension, detected)

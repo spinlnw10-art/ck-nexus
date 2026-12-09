@@ -13,7 +13,8 @@ app = install_unified_control(create_app())
 def main() -> None:
     uvicorn.run(
         app,
-        host=os.getenv("CKNEXUS_HOST", "127.0.0.1"),
+        # Bind with the exact host validated by Settings.validate_startup().
+        host=app.state.settings.bind_host,
         port=int(os.getenv("PORT", "8000")),
     )
 
