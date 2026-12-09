@@ -1,0 +1,20 @@
+{
+  "id": "browser-guard",
+  "version": "0.1.0",
+  "source": {
+    "repo": "spinlnw10-art/browser-copilot-safe-mvp",
+    "commit": "8ddce98d7be7f7d1728dc9cada7429724c1e8eeb",
+    "license": "UNLICENSED"
+  },
+  "provides": {
+    "connectors": [],
+    "skills": [],
+    "agents": [],
+    "workflows": []
+  },
+  "requires": {
+    "ck_nexus": ">=0.2.0"
+  },
+  "risk": "medium",
+  "quarantined": true
+}
