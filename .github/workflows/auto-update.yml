@@ -254,6 +254,9 @@ jobs:
           git fetch origin automation/gate-progress
           git worktree add "$RUNNER_TEMP/automation" FETCH_HEAD
 
+      - name: Install test dependencies
+        run: python3 -m pip install --disable-pip-version-check pyyaml
+
       - name: Run focused tests from trusted main
         run: python3 -m unittest discover -s tests -p 'test_update_report_badges.py' -v
 
