@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import stat
 import subprocess
 from pathlib import Path
 from unittest.mock import Mock
@@ -10,6 +11,29 @@ SPEC = importlib.util.spec_from_file_location("collect_dev_status", MODULE_PATH)
 assert SPEC and SPEC.loader
 collector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(collector)
+
+
+def load_fresh_collector():
+    """Import the module again so OUTPUT is computed with the current environment."""
+    spec = importlib.util.spec_from_file_location("collect_dev_status_fresh", MODULE_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_output_path_defaults_to_repository_data(monkeypatch) -> None:
+    monkeypatch.delenv("CKNEXUS_DEV_STATUS_FILE", raising=False)
+    fresh = load_fresh_collector()
+    assert fresh.OUTPUT == fresh.ROOT / "data" / "dev_status.json"
+
+
+def test_output_path_ignores_environment_override(monkeypatch, tmp_path) -> None:
+    target = tmp_path / "attacker-controlled.json"
+    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(target))
+    fresh = load_fresh_collector()
+    assert fresh.OUTPUT == fresh.ROOT / "data" / "dev_status.json"
+    assert str(target) not in str(fresh.OUTPUT)
 
 
 def test_collector_command_success_json(monkeypatch) -> None:
@@ -103,21 +127,6 @@ def test_qwen_probe_rejects_unapproved_base_url_without_sending_key(tmp_path, mo
     assert not (tmp_path / "qwen_probe_state.json").exists()
 
 
-def test_qwen_probe_rejects_unapproved_https_host_without_sending_key(
-    tmp_path, monkeypatch
-) -> None:
-    monkeypatch.setattr(collector, "OUTPUT", tmp_path / "dev_status.json")
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-secret-never-used")
-    monkeypatch.setenv("QWEN_MODEL", "qwen-test")
-    monkeypatch.setenv(
-        "DASHSCOPE_BASE_URL", "https://attacker.invalid/compatible-mode/v1"
-    )
-    result = collector.probe_qwen_daily()
-    assert result["status"] == "error"
-    assert "test-secret-never-used" not in str(result)
-    assert not (tmp_path / "qwen_probe_state.json").exists()
-
-
 def test_cached_qwen_failure_is_not_reported_as_ok(tmp_path, monkeypatch) -> None:
     import json
     from datetime import UTC, datetime
@@ -164,53 +173,60 @@ def test_collect_does_not_use_non_readonly_github_credentials(monkeypatch) -> No
     assert not any(args[:2] == ["gh", "run"] for args in calls)
 
 
-def test_qwen_probe_uses_pinned_https_transport_for_approved_endpoint(
-    tmp_path, monkeypatch
-) -> None:
-    import json
+def test_atomic_status_snapshot_is_owner_only(tmp_path, monkeypatch) -> None:
+    output = tmp_path / "dev_status.json"
+    monkeypatch.setattr(collector, "OUTPUT", output)
+    collector.write_atomic({"schema_version": 1, "items": {"health": {"status": "ok"}}})
 
-    monkeypatch.setattr(collector, "OUTPUT", tmp_path / "dev_status.json")
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-secret")
-    monkeypatch.setenv("QWEN_MODEL", "qwen-test")
-    monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
-    calls = {}
+    assert output.exists()
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
 
-    class FakeResponse:
+
+def test_qwen_probe_writes_owner_only_state_without_path_chmod(tmp_path, monkeypatch) -> None:
+    class Response:
         status = 200
 
-        def read(self, limit: int) -> bytes:
-            assert limit == 65536
-            return json.dumps({"choices": [{"message": {"content": "OK"}}]}).encode()
+        def __enter__(self):
+            return self
 
-    class FakeConnection:
-        def __init__(self, host, port, timeout, context):
-            calls["connection"] = {
-                "host": host, "port": port, "timeout": timeout,
-                "verified_tls_context": context.verify_mode,
-            }
+        def __exit__(self, *_args):
+            return False
 
-        def request(self, method, path, body, headers):
-            calls["request"] = {
-                "method": method, "path": path,
-                "authorization": headers.get("Authorization"),
-                "content_type": headers.get("Content-Type"),
-                "body": json.loads(body),
-            }
+        def read(self, _limit):
+            return b'{"choices":[{"message":{"content":"OK"}}]}'
 
-        def getresponse(self):
-            return FakeResponse()
+    def reject_path_chmod(*_args, **_kwargs):
+        raise AssertionError("path-based chmod must not be used")
 
-        def close(self):
-            calls["closed"] = True
+    monkeypatch.setattr(collector, "OUTPUT", tmp_path / "dev_status.json")
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+    monkeypatch.setenv("QWEN_MODEL", "qwen-test")
+    monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
+    monkeypatch.setattr(
+        collector,
+        "safe_urlopen_allowlisted",
+        lambda _request, timeout, allowed_hosts: Response(),
+    )
+    monkeypatch.setattr(collector.os, "chmod", reject_path_chmod)
 
-    monkeypatch.setattr(collector.http.client, "HTTPSConnection", FakeConnection)
     result = collector.probe_qwen_daily()
 
+    state_file = tmp_path / "qwen_probe_state.json"
     assert result["status"] == "ok"
-    assert calls["connection"]["host"] == "dashscope-intl.aliyuncs.com"
-    assert calls["connection"]["port"] == 443
-    assert calls["request"]["method"] == "POST"
-    assert calls["request"]["path"] == "/compatible-mode/v1/chat/completions"
-    assert calls["request"]["authorization"] == "Bearer test-secret"
-    assert calls["closed"] is True
-    assert (tmp_path / "qwen_probe_state.json").exists()
+    assert state_file.exists()
+    assert stat.S_IMODE(state_file.stat().st_mode) == 0o600
+
+
+def test_atomic_status_snapshot_uses_fd_permissions_not_path_chmod(tmp_path, monkeypatch) -> None:
+    output = tmp_path / "dev_status.json"
+
+    def reject_path_chmod(*_args, **_kwargs):
+        raise AssertionError("path-based chmod must not be used")
+
+    monkeypatch.setattr(collector, "OUTPUT", output)
+    monkeypatch.setattr(collector.os, "chmod", reject_path_chmod)
+
+    collector.write_atomic({"schema_version": 1, "items": {"health": {"status": "ok"}}})
+
+    assert output.exists()
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600

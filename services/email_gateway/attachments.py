@@ -41,6 +41,8 @@ _EXEC_MAGIC = (
 )
 _TEXT_CONTROLS = frozenset({9, 10, 12, 13})
 _ZIP_BASED = {".docx", ".xlsx", ".zip"}
+_OOXML_MARKER = "[Content_Types].xml"
+_OOXML_BASED = {".docx", ".xlsx"}
 _TEXT_EXTENSIONS = {".csv", ".txt"}
 
 
@@ -92,7 +94,8 @@ def _file_is_utf8_text(path: Path) -> bool:
             except UnicodeDecodeError:
                 return False
             if any(
-                ord(ch) not in _TEXT_CONTROLS and unicodedata.category(ch) == "Cc" for ch in text
+                ord(ch) not in _TEXT_CONTROLS and unicodedata.category(ch) == "Cc"
+                for ch in text
             ):
                 return False
     try:
@@ -115,6 +118,25 @@ def _content_matches_extension(extension: str, head: bytes) -> bool:
     if extension in _TEXT_EXTENSIONS:
         return sniffed == "text/plain"
     return False
+
+
+@dataclass(frozen=True, slots=True)
+class AttachmentScanResult:
+    safe: bool
+    status: str
+    reason: str
+    sha256: str
+    size_bytes: int
+    extension: str
+    detected_mime: str
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 _DECLARED_MIME_BY_EXTENSION = {
@@ -141,33 +163,23 @@ def _declared_mime_matches(extension: str, declared_mime: str) -> bool:
     return normalized in _DECLARED_MIME_BY_EXTENSION.get(extension, set())
 
 
-@dataclass(frozen=True, slots=True)
-class AttachmentScanResult:
-    safe: bool
-    status: str
-    reason: str
-    sha256: str
-    size_bytes: int
-    extension: str
-    detected_mime: str
-
-
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _zip_policy(
     path: Path,
     *,
     max_entries: int,
     max_uncompressed_bytes: int,
     max_ratio: float,
+    require_ooxml: bool = False,
     required_entries: set[str] | None = None,
 ) -> tuple[bool, str]:
+    """Validate archive structure and bomb limits for every zip-based type.
+
+    ``.docx``/``.xlsx`` are zip containers, so they take the same limits as
+    ``.zip``; otherwise a bomb only has to be renamed to an Office extension to
+    bypass the ratio check. OOXML parts must also carry ``[Content_Types].xml``.
+    Nested archives are rejected rather than inspected because their own
+    compression ratio is invisible to this outer check.
+    """
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
@@ -178,8 +190,12 @@ def _zip_policy(
             total_uncompressed = 0
             for info in infos:
                 normalized_name = info.filename.replace(chr(92), "/")
-                parts = normalized_name.split("/")
-                if normalized_name.startswith("/") or ".." in parts:
+                name = Path(normalized_name)
+                if (
+                    normalized_name.startswith("/")
+                    or name.is_absolute()
+                    or ".." in name.parts
+                ):
                     return False, "zip_path_traversal"
                 if info.flag_bits & 0x1:
                     return False, "encrypted_zip_entry"
@@ -187,10 +203,20 @@ def _zip_policy(
                 total_uncompressed += info.file_size
                 if total_uncompressed > max_uncompressed_bytes:
                     return False, "zip_uncompressed_limit"
+                if not info.is_dir() and info.file_size > 0:
+                    try:
+                        with archive.open(info) as handle:
+                            member_head = handle.read(4)
+                    except (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
+                        return False, "zip_member_unreadable"
+                    if member_head.startswith(_ZIP_MAGIC):
+                        return False, "zip_nested_archive"
             if total_uncompressed / max(1, total_compressed) > max_ratio:
                 return False, "zip_compression_ratio"
             if required_entries and not required_entries.issubset(names):
                 return False, "invalid_office_package"
+            if require_ooxml and _OOXML_MARKER not in names:
+                return False, "zip_missing_ooxml_marker"
             if any(name.casefold().endswith("vbaproject.bin") for name in names):
                 return False, "office_macro_payload"
     except zipfile.BadZipFile:
@@ -252,6 +278,7 @@ def scan_attachment(
             max_entries=max_zip_entries,
             max_uncompressed_bytes=max_zip_uncompressed_bytes,
             max_ratio=max_zip_ratio,
+            require_ooxml=extension in _OOXML_BASED,
             required_entries=required_entries,
         )
         if not safe:
@@ -259,7 +286,8 @@ def scan_attachment(
                 False, "QUARANTINE", reason, digest, size, extension, detected
             )
     if _sha256(path) != digest or path.stat().st_size != size:
+        # The bytes that were scanned must still be the bytes being released.
         return AttachmentScanResult(
-            False, "QUARANTINE", "file_changed_during_scan", digest, size, extension, detected
+            False, "QUARANTINE", "content_changed_during_scan", digest, size, extension, detected
         )
     return AttachmentScanResult(True, "CLEAN", "allowlisted", digest, size, extension, detected)

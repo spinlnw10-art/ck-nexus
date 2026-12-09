@@ -1,161 +1,63 @@
-# Current verified snapshot — 2026-11-23 13:56 ICT
+# Current engineering snapshot — 2026-12-08
 
-**This section supersedes the older “current candidate” snapshots below.** Older dated entries are retained as history.
+**Production decision: NO-GO.** This snapshot records the repository state measured on 2026-12-08 against `main`; it does not supersede the Q10–Q16 release contract or certify a Production candidate.
 
-**Decision: NO-GO FOR PRODUCTION.**
+Decision: **NO-GO FOR PRODUCTION CLAIMS**
 
-## Repository and CI identity
+## Current state (measured 2026-12-08)
 
-- Repository: `spinlnw10-art/ck-nexus`; review path: [PR #392](https://github.com/spinlnw10-art/ck-nexus/pull/392), base `main`, head branch `ops/provider-free-go-clean`.
-- Latest candidate commit inspected in the current work ledger: `bdf224b66e2798920f9fc3b3ae872086bb737ee5`.
-- Latest documentation commit in this update: `256c461aaa7d5dd5a2002af9bf957ae575c6e4f8`.
-- `main` remains `944d7cb70a5d59d53c8fb379752bbee2085f7c8c`; no merge or deployment has occurred.
-- Earlier workflow batch for candidate commit `bdf224b6`: preflight, attack-regression, and universal-system passed; the main `test` workflow failed during import/collection. After the import-path correction recorded in the work ledger, all four workflows triggered by documentation-only commit `bb49f89c5389c8782b11f5bf526f81986e6a9658` completed successfully: CK-NEXUS CI run `45127681507`, preflight `45127681466`, attack-regression `45127681501`, and universal-system `45127681406`. The application/runtime candidate was unchanged by that documentation commit. These CI results do not close Q10–Q16.
-- The README documentation update triggered CK-NEXUS CI run `45127564198`, observed as QUEUED. Do not infer a result until GitHub reports completion.
-- Provider-focused regression subset: 32/32 passed. This is not the complete required test suite.
-- Canonical Q10–Q16 manifest recorded by the current work ledger: `370f8a8f405e9b960e8b41722d0f61a4269237d137b94c014a1c2598e75e08de`.
-
-## Gate status
-
-| Gate | Current status |
-|---|---|
-| Q10 | NOT_VERIFIED; no-repeat lock until 2026-11-24 07:50 ICT |
-| Q11 | BLOCKED; previous OpenAI Responses API probe returned 401 invalid_api_key |
-| Q12 | NOT_VERIFIED; revised systemd delegated-cgroup method awaits successful evidence |
-| Q13 | PASS_CANDIDATE only |
-| Q14 | Rerun required under corrected installer policy |
-| Q15 | NOT_VERIFIED; prior attempt failed before test execution |
-| Q16 image and licenses | PASS_CANDIDATE only |
-
-Evidence from a different source subject or manifest must not be combined. A scanner result, candidate result, CI subset, or AI-assisted finding review is not whole-gate closure or independent sign-off.
-
-## Buyer and seller documentation
-
-- Added [Buyer Technical Due-Diligence Brief](docs/BUYER_TECHNICAL_DUE_DILIGENCE.md) to distinguish documented capabilities from verified live behavior and identify buyer acceptance requirements.
-- Replaced stale seller checklist claims bound to old runtime subject `96dcd0f0...` and old 55-distribution inventory with current candidate gate statuses.
-- Updated README status text and linked the buyer brief.
-- These are documentation corrections only; they do not change runtime code or close any release gate.
-
-**Release decision remains NO-GO.** No merge, production tag, package publication, or deployment has been performed.
-
----
-
-# Live status update — 2026-11-23 (PR #392 current branch head)
-
-**Decision: NO-GO FOR PRODUCTION.**
-
-## Current repository identity
-
-- PR #392: OPEN; base `main`; head branch `ops/provider-free-go-clean`; no merge or deployment.
-- Latest PR head: `c62cba53e4049adbd46a0984de3480361bbe233c`.
-- Latest Git tree: `1ae74f485c37b4c10dbe81191da25f4c9bbc68fc`.
-- Canonical Q10–Q16 runtime manifest: `d3fb76bb9d576e88f9873eda1ff9eff23edeae41030439e3bea619ae1dbdc56c`.
-- The latest commits changed release workflows and status documentation; the runtime manifest remains the same. Earlier Q12–Q16 artifacts were produced at source SHA `c656ad5991464d7e9457adc2a33507b0d0daa623`, not the latest full commit SHA. They remain candidate evidence and are not promoted.
-
-## Latest verified repository checks
-
-- The previous head `37b117716744bb9c9fe7dea7c2b8d49bf72ac118` had test, preflight, attack-regression, universal-system, CodeQL and language analysis checks pass.
-- Latest workflow changes at `c62cba53e4049adbd46a0984de3480361bbe233c` have triggered a new CI cycle. Current check results must be read live; no success is claimed yet.
-- SonarCloud Quality Gate passed on the prior head, but 35 new issues remain recorded and 0.0% new-code coverage was reported. Passing the gate is not issue triage.
-
-## Gate evidence and restrictions
-
-| Gate | Current release status | Notes |
+| Item | Value | Source |
 |---|---|---|
-| Q10 | NOT_VERIFIED | No-repeat lock ends 2026-11-24 07:50 ICT; current-source scan and independent security review remain required. |
-| Q11 | BLOCKED / NOT_VERIFIED | Previous live probe returned 401 invalid_api_key. No paid generation request was made. |
-| Q12 | PASS_CANDIDATE only for prior source SHA | Prior artifact is not bound to the latest full commit SHA; provenance branch rules remain mandatory. |
-| Q13 | PASS_CANDIDATE only for prior source SHA | Staging backup/restore passed; independent release promotion is not established. |
-| Q14 | PASS_CANDIDATE only for prior source SHA | Workflow now pins Prometheus and Alertmanager by official multi-platform image index digests and records digest verification. Promotion is explicitly false until independent review. |
-| Q15 | PASS_CANDIDATE only for prior source SHA | Fresh Ubuntu 24.04 host smoke passed on the prior candidate. |
-| Q16 image | PASS_CANDIDATE only for prior source SHA | Image smoke and non-root checks passed on the prior candidate. |
-| Q16 licenses | PASS for prior source SHA | 56 runtime distributions; unresolved license evidence: 0. |
+| `main` | `8b27c830812a6d51aae404cbc981ccd7522164cb` — `fix(n8n-intelligence): support SQLite 3.34 timestamp functions (#464)` | branches/main |
+| CI on `main` | `test` success · `preflight` success · CodeQL success · SonarCloud cancelled · `attack-regression` NOT VERIFIED on this commit (pull-request-only trigger) | check-runs |
+| Branch protection | `enforce_admins` true · 1 required review · required checks `test`, `preflight`, `attack-regression` | protection API |
+| Open pull requests | 116 | search API |
+| Open issues | 32 | search API |
+| Merged pull requests (all time) | 101 | search API |
 
-The release provenance verifier's branch allowlist has not been weakened. Candidate results are not relabeled as production PASS. The candidate automated-gates workflow now rejects skipped gates unless repository evidence matches the exact current source SHA and runtime manifest and includes run/artifact identity plus a valid gate result.
+## What changed since the 2026-11-26 snapshot
 
-## Corrections made on this PR branch
+- **Dispatcher PR #421 — merged** (head `df64b8e6`). The earlier snapshot recorded it as open and blocked on the Copilot review gate (`ACTOR_INELIGIBLE`); that is no longer its state.
+- **Homepage/status PR #422 — merged** (head `c3e56ded`). Also recorded as open previously.
+- **Core bootstrap PR #420 — still open**, head `7dc538cb`, base `main`. It requires a rebase and independent revalidation.
+- **PR #14 — merged 2026-09-15** (head `a55a8d36`). The older instruction retained below ("do not merge PR #14 to `main` until Q10, Q11, Q12 are closed") is historical: the merge already happened. It does not constitute gate closure, and the NO-GO decision stands.
 
-- Updated the final production package's three stale manifest pins to the canonical runtime manifest.
-- Updated the runtime inventory assertion from 55 to 56.
-- Pinned Q14 Prometheus and Alertmanager images to official immutable multi-platform index digests; Q14 now requires the exact digests to be present in the pulled image metadata.
-- Changed Q14 evidence so a staging candidate cannot claim production promotion is allowed.
-- Added exact-source evidence validation before a gate can be skipped in the candidate automated-gates workflow.
-- Existing provider routing already requires explicit paid opt-in for Gemini, Groq and OpenAI; Gemini key is sent in an HTTP header; the Groq default is `openai/gpt-oss-20b`; configured provider-attempt limits are preserved.
+## Consolidation work merged on `main`
 
-## Remaining blockers
+- Phase 1 (pack scanner): `creator_app/capability_fabric/packs.py`, `catalog.py`; `packs/axis` 2.4.0 (MIT) and `packs/browser-guard` 0.1.0 (UNLICENSED), both `quarantined: true`, each directory containing only `pack.json`.
+- Phase 3 (clean-room browser policy): `creator_app/connector_fabric/browser_policy.py`, `risk.py`, `tests/test_browser_policy_cleanroom.py` (PR #461).
+- Phase 2 is partial: `capability_fabric/skill_port.py` and `tests/test_skill_port.py` exist; `creator_app/event_bus`, the five department MCPs, the 13 skills and the 20 agents are not on `main`.
+- Phases 4–6 are not started: `govctl` is absent, `channel_fabric` holds only `__init__.py` and `contracts.py`, and all eight source repositories still exist with none archived.
 
-1. Q10: wait until the no-repeat lock expires at **2026-11-24 07:50 ICT**, then run the required current-source scan and obtain independent human security review and finding dispositions.
-2. Q11: a valid owner-authorized OpenAI credential and approved no-cost live test path are still required. Do not paste secrets into chat or use paid generation without authorization.
-3. Q12–Q16: obtain current-source evidence on their provenance-approved branches and complete independent review. Do not weaken branch allowlists or convert staging candidates to production PASS.
-4. Resolve the CodeQL SSRF alert with its full data-flow details and verify its affected branch; the currently available PR comment alone is insufficient to claim it fixed.
-5. Obtain required independent human review and complete the final production package only after every mandatory gate passes.
-6. Q01–Q09 are not re-certified by this PR update; historical evidence must be checked separately.
+## Deployment
 
-**Release decision remains NO-GO.** No merge, production tag, package publication, or deployment has been performed.
+- No application process is serving users. On `146.71.100.54` (somchok-usa4) the units `caddy`, `nginx`, `cknexus-creator`, `cknexus-dev-status-collector` and `cknexus-qwen-probe` are **inactive**; only `ck-mcp`, its cloudflared tunnel, `ck-opencode` and `fail2ban` are active.
+- `/srv/ck-nexus` on that host is at `e1cdd42`, 11 commits behind `main`, with 7 uncommitted files.
+- `deploy/` (Caddyfile and three systemd units) exists on `main` and has never been started.
 
----
+## Required next gates
 
-# Current candidate update — 2026-11-23 (PR #392)
+1. Rebase/retarget PR #420 on current `main` and verify it independently.
+2. Q10 whole gate: rerun the layered gate on the current candidate (`8b27c830`) and complete independent human review and disposition.
+3. Q11: provide an owner-authorized staging `OPENAI_API_KEY` through Actions secrets or an equivalent secure runner secret, then rerun the exact-subject verifier.
+4. Q12: no self-hosted runner is registered any more (the runners API returns none); register a Linux runner labelled `cknexus-q12` with a writable non-root delegated cgroup v2 boundary.
+5. Q13–Q16: rerun every gate on the frozen candidate; Q16 tag/package stays not eligible until Q10, Q11 and Q12 close.
+6. Deploy: choose the production host and start `caddy` + `cknexus-creator`; nothing is deployed today.
 
-**Decision: NO-GO FOR PRODUCTION.**
+## Previous snapshot — 2026-11-26 (superseded, kept for traceability)
 
-- Current canonical Q10–Q16 manifest: 370f8a8f405e9b960e8b41722d0f61a4269237d137b94c014a1c2598e75e08de (computed from the staged remediation tree). This snapshot distinguishes the application code subject from the documentation-only PR head.
+The following was accurate when written and is retained unchanged apart from this heading. Its PR states are superseded by "What changed" above.
 
-- PR: https://github.com/spinlnw10-art/ck-nexus/pull/392
-- PR state: OPEN; merge state BLOCKED; review decision REVIEW_REQUIRED; base main.
-- Latest PR head is a moving Git ref; read it live with GitHub CLI before acting. The previously observed head 0944ffd... was advanced by the AI handoff documentation update.
-- Application code candidate SHA scanned by Q10: efbb2ee157fcfdedfde054508fafaf21cbaf88fa.
-- Commits after the code candidate through the current PR head change documentation only; do not mislabel the Q10 report as if it were scanned against the documentation head.
-- Both remote task branches were verified equal after the handoff update; query live refs for their current SHA.
-- main remains at 944d7cb70a5d59d53c8fb379752bbee2085f7c8c; PR #392 has not been merged.
-- Work was performed in the isolated Termux worktree ~/cknexus-pr392-audit; the primary worktree was not modified.
-- The documentation push triggered a new CI cycle; its checks must be read live and not inferred from the previous head.\n- No merge or deployment has occurred.
+- **Homepage/status documentation:** [PR #422](https://github.com/spinlnw10-art/ck-nexus/pull/422) updates the homepage, README, and this release-status snapshot. On latest head `f3fa5bd0638100b9a6354adabc8fe6039c434f6d`, all 3 GitHub Actions workflows, CodeQL, and all 3 language-analysis jobs passed; CodeRabbit was skipped and SonarCloud cancelled. The PR remains open and is blocked by the Copilot review eligibility gate.
+- **Dispatcher:** [PR #421](https://github.com/spinlnw10-art/ck-nexus/pull/421) is open against `main`. Its current head is `86cd16b3c910dc71d19bbdcc954a4cbeae2a619b`. All 7 GitHub Actions workflows passed, including the deleted-files gate; CodeQL is neutral because two configurations were not found (no new alerts reported); all 3 CodeRabbit review threads are resolved. The required Copilot review remains outstanding: the Copilot review API returned HTTP 422 `ACTOR_INELIGIBLE` for both the repository-owner account and a collaborator account with push permission (no eligible Copilot Code Review license or organization policy disables it). The active ruleset has no bypass actors; the gate was not changed.
+- **Core bootstrap:** [PR #420](https://github.com/spinlnw10-art/ck-nexus/pull/420) is open and stacked on the dispatcher branch. It is not merged and must be retargeted/revalidated after its prerequisite is integrated.
+- **Tests:** the targeted dispatcher/bootstrap suite passed 45 tests on Termux and 45 tests on independent Ubuntu. The independent Ubuntu full suite reported 1,026 passed, 2 skipped, and 15 warnings. These results are tied to the recorded workspace/source state and are not proof for a different release commit.
+- **Quality/security:** Ruff checks, changed-file formatting, `git diff --check`, and the documented Bandit reviewed-finding gate passed for their recorded scopes.
+- **MCP smoke test:** local Streamable HTTP initialize and tools/list returned HTTP 200; 35 tools were listed, including 3 GitLab Duo tools. The Duo status correctly returned `ready=false` and `configured=false` without trusted Core runtime bindings. The smoke-test server was stopped after verification.
+- **Live integration:** no live GitLab Duo dispatch was attempted. The target GitLab project (ID `89471022`) remains empty. Trusted Core identity/approval bindings, broker credential, workflow definitions, and approved privilege IDs remain prerequisites.
+- **Deployment:** no gate bypass, credential provisioning, merge, or Production deployment was performed. Runtime health of any remote Production service is not asserted by these repository checks.
 
-**AI handoff:** Read [docs/ops/AI_HANDOFF_CURRENT_TRUTH.md](docs/ops/AI_HANDOFF_CURRENT_TRUTH.md) first, then [docs/ops/CKNEXUS_WORK_LEDGER.md](docs/ops/CKNEXUS_WORK_LEDGER.md). These identify canonical files, historical files, exact SHAs, completed work, and no-repeat rules.
-
-## Exact-SHA checks already completed — do not rerun without a material change
-
-- Latest observed GitHub checks on `efbb2ee157fcfdedfde054508fafaf21cbaf88fa`: `test` PASS, `preflight` PASS, `attack-regression` PASS, `universal-system` PASS, CodeQL PASS, Analyze Python PASS, Analyze JavaScript/TypeScript PASS, Analyze Actions PASS.
-- Attack regression: 22/22 passed.
-- SonarCloud Code Analysis: FAIL. Actionable issue-level details have not yet been triaged; this failure is not proof that every quality finding is a release blocker.
-- Q10 workflow run: `45088376317`.
-- Q10 report source SHA: `efbb2ee157fcfdedfde054508fafaf21cbaf88fa`; report SHA-256: `71dab5d573b4f2bf1bf0e31cf794c13b0be17c08e8f317b580b9f8bb4626b192`.
-- Q10 scanner result: PASS; dependency vulnerabilities 0; Bandit High 0 / Medium 0 / Low 541; Secret Scan PASS (872 tracked files); attack regression exit 0.
-- Q10 whole-gate status: **REVIEW REQUIRED**. The report explicitly records `security_review_status=REQUIRED` and `production_promotion_allowed=false`. Scanner PASS is not Q10 closure and is not Production GO.
-
-## Bandit 541 — existing artifact triage, no rescan
-
-Detailed source-context dispositions for the 107 non-test findings are recorded in docs/security/Q10_BANDIT_REVIEW_efbb2ee.md. This is AI-assisted triage, not independent human sign-off; Q10 remains REVIEW_REQUIRED.
-
-All 541 findings are LOW. Grouped from the saved JSON artifact:
-
-| Rule | Count | Initial handling |
-|---|---:|---|
-| B101 assert_used | 422 | Mostly test-path findings; classify, do not mass-suppress |
-| B603 subprocess without shell=True | 42 | Review production call sites and argument handling |
-| B105 hardcoded password string | 26 | Review whether values are real secrets, examples, or test fixtures |
-| B404 subprocess import | 25 | Context review; import alone is not proof of exploitability |
-| B607 partial executable path | 24 | Review executable resolution and trust boundary |
-| B112 try/except continue | 1 | Review error handling |
-| B110 try/except pass | 1 | Review swallowed exception |
-
-434 findings are under test paths and 107 are outside test paths. This is a triage split, not a declaration that all test-path findings are harmless or all non-test findings are exploitable. Review the existing JSON; do not rerun Bandit on the unchanged SHA.
-
-## Remaining release blockers / scope
-
-1. Q10 independent security review and finding dispositions remain REQUIRED.
-2. Issue #66 is CLOSED as of 2026-10-31 via ad2fac7aa0752117dde065c7ad9b0b8d41136aa2. Regression coverage exists in tests/test_attachment_magic_66.py, tests/test_attachment_signature_66.py, and tests/test_attachment_hardening_q10.py for signature mismatch, MIME, Office ZIP bombs, traversal, expected Office parts, and macro payloads. This development issue closure does not close Q10.
-3. Existing Q11–Q16 evidence files are stale for this code candidate: Q11/Q13/Q14/Q15/Q16 bind to source 4cf17cd3... and manifest 96dcd0f0...; Q12 binds to source 512837c8... and the same old manifest. Current code manifest is be62b62b.... Current-subject workflow orchestration has been prepared but not yet executed.
-4. PR #392 requires review; no merge or deploy has occurred.
-5. SonarCloud failed on PR #392 (Security Rating D / Reliability Rating C). Authenticated Sonar issue export (run 45093845262) retrieved 43 issues: 1 CRITICAL + 3 MAJOR vulnerabilities, 4 MAJOR bugs, 35 code smells, 0 hotspots. The blocking TLS, workflow-install, and signup Promise findings have been remediated in the new candidate; fresh Sonar analysis is pending.
-
-## Work deduplication record
-
-The durable work ledger is [docs/ops/CKNEXUS_WORK_LEDGER.md](docs/ops/CKNEXUS_WORK_LEDGER.md). For the unchanged SHA `efbb2ee157fcfdedfde054508fafaf21cbaf88fa`, reuse the existing Q10, Bandit, Secret Scan, Attack Regression, Ruff, compile, targeted 43-test, and listed GitHub CI evidence. Do not repeat those checks within the 24-hour lock window unless a relevant source/workflow change invalidates the evidence. Record the exact reason before any rerun.
-
-## Release decision
-
-**NO-GO FOR PRODUCTION.** This candidate is not merged or deployed. The repository homepage and status page must not imply Production readiness. Historical sections below are retained as historical records and do not override this current exact-SHA snapshot.
+The detailed historical evidence below is retained for traceability. Older commit-bound results remain historical and must not be interpreted as current release-gate closure.
 
 ---
 
@@ -168,6 +70,33 @@ The durable work ledger is [docs/ops/CKNEXUS_WORK_LEDGER.md](docs/ops/CKNEXUS_WO
 **Release-status maintenance after PR #381:** documentation-only merge commit `be8050e4e95bec0721473c8a16f64ac82defa353`, tree `95ae8ef312e6a717fabad79ae9cfcd36d3d13387`. PR #381 changed this status document only; it did not change runtime code.
 
 **Before any Q10–Q16 run:** recalculate the exact candidate commit, source tree, and runtime/deployment subject from the latest `main`. The hashes above are a dated evidence snapshot, not an evergreen pointer to the latest branch head.
+
+## Local verification — 2026-12-03 (local commit `c40c97b`)
+
+Local execution record on an unmerged, unpushed commit. It is **not** a release-candidate subject, not independent review, and it **changed no Q10–Q16 gate state**.
+
+Verification subject: commit `c40c97b03f7930226b2f14aaa0ac198e8e8c5b8d`, tree `3839f801279b8ad73f265a4458a09d95ad15c846`, runtime-path subject manifest `0f7694cb006a34678087178cda1181c6e8831b52cbf27f3127a4bdaf7a6deb72` (the same `git ls-tree -r` path set the Q10 workflow hashes). The commit exists only on the local verification branch; this status update is a separate documentation-only change.
+
+Changes under test: `gateway/errors.py` no longer declares `GatewayError` as a frozen dataclass (Starlette ≥ 1.10 clears `exc.__traceback__` after handling a request, a frozen dataclass rejects that assignment, and a handled 403 became an unhandled `TypeError`); `tests/test_r9_gateway_canonical.py` adds a version-independent regression for that cleanup; `tests/test_agnes_execution_kernel_phase3.py` verifies the cgroup v2 doctor against the host's real cgroup version instead of asserting cgroup v2 unconditionally.
+
+Command results on Python 3.12.3, with the verification host reported by the cgroup doctor as cgroup v1:
+
+- `python -m pytest -q` on `uv.lock` versions (FastAPI 0.141.1 / Starlette 1.3.1): **989 passed, 2 skipped, 0 failed**.
+- `python -m pytest -q` on FastAPI 0.165.0 / Starlette 1.10.0: **989 passed, 2 skipped, 0 failed** (the traceback-cleanup path passes on both).
+- `UV_INDEX_URL=https://pypi.org/simple python scripts/release_check.py`: **14/14 PASS, exit 0** (that variable is required by the dependency-closure gate).
+- `ruff check .`, Bandit (medium+), and `pip-audit`: **PASS**, no accepted findings.
+- `python -m creator_app.unified`: `/health` 200, `/api/status` 200, `/docs` 200, `/development` 200, `/api/dev-status` 401 without a token and 200 with one, `/metrics` emits `ckn_*` series.
+- `CKNEXUS_ACCESS_TOKEN=… python scripts/p0_observability_check.py`: **`P0-OBS-001 CHECK PASS`** against that running instance. This is the metric check only; Q14 still needs captured operator alert delivery.
+
+CI-parity runs of the three required branch-protection checks, using the same commands as `ci.yml`, `security-attack-regression.yml`, and `ai-factory-preflight.yml`, in an environment synced from `uv.lock` with `uv sync --all-extras --dev --frozen` (local `uv` 0.13.12; the Dockerfile pins 0.12.4):
+
+- `test`: `uv lock --check` PASS; frozen sync PASS; `import aiosqlite,asyncpg,psycopg,redis` → `Q04 PASS`; compileall PASS; Ruff PASS; the reviewed-finding Bandit gate reported `blocking=[]` with its exact reviewed hashes unchanged; `scripts/secret_scan.py` PASS on 870 tracked files; portable regression **968 passed, 2 skipped, 0 failed**.
+- `attack-regression`: static gates PASS; `pip-audit` found no vulnerabilities (the local editable package is skipped by `pip-audit`); a runtime started from `.venv/bin/ck-nexus`; `scripts/security_attack_regression.py` passed **19/19, `tests_failed=0`**. Its own output keeps issues #65 (DNS-rebinding/TOCTOU SSRF peer binding) and #66 (attachment content/magic validation) as open remediation.
+- `preflight`: `scripts/ai_factory_preflight.py` returned `READY_FOR_DETERMINISTIC_GATES` with `git` and `python` available. That run needed a temporary `python` shim because this host installs only `python3`; the workflow's runner provides `python`. The deterministic step then reported **39 passed** on `tests/test_omni_runtime_binding.py` and `tests/test_agnes_execution_kernel_phase1.py`, and `ai_factory_score.py` produced its score evidence from the workflow's metric fixture.
+
+These are local equivalents only: they exercise the same commands and code paths on this host, not GitHub-hosted runner behaviour, artifact upload, required-check status on a PR, or any production evidence.
+
+Still blocked and unchanged: Q10 independent human review, Q11 live-provider sentinel (no staging `OPENAI_API_KEY`), Q12 delegated cgroup v2 (host is cgroup v1), Q13 PostgreSQL DR, Q14 operator alert receipt, Q15 clean-machine deployment, and Q16 final convergence. The verification host has no Docker, PostgreSQL, or Redis, so no deployment, live-provider, or clean-machine evidence was produced.
 
 ## Release decision
 
@@ -249,6 +178,11 @@ Unified Control and production hardening are converged on the closure branch but
 | Q16 production image | **NOT_VERIFIED / STALE SUBJECT** | Previous run 31950497111 is historical; rerun required on current subject |
 | Q16 runtime license inventory | **NOT_VERIFIED / STALE SUBJECT** | Previous run 31950497135 is historical; rerun required on current subject |
 | Q16 final merge/tag/package | **NOT ELIGIBLE** | blocked by Q10 whole gate + Q11 + Q12 |
+
+> **Corrections applied 2026-12-08** (measured, not re-litigated):
+> - The Q12 row above says the `cknexus-q12` runner "is registered but OFFLINE". As of 2026-12-08 no self-hosted runner is registered at all (`/actions/runners` returns none). The blocker is unchanged, but the remedy is now "register a runner", not "bring an offline runner up".
+> - The instructions below that PR #14 must remain unmerged (under "Independent verification and release authority" and "Commercial status") are historical: PR #14 was merged on 2026-09-15 (head `a55a8d36`). The merge did not close any gate and the NO-GO decision is unaffected.
+> - Q10 whole-gate evidence still points at commit `22edd1f` (run 41231931695, concluded success on 2026-10-31). That is not the current candidate `8b27c830`.
 
 ## Previous Q10 authority (historical; current request is not rebaselined)
 

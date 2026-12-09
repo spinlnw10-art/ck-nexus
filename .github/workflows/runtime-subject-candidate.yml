@@ -20,6 +20,8 @@ on:
       - 'main.py'
       - 'pyproject.toml'
       - 'uv.lock'
+      - 'scripts/release_subject.py'
+      - 'tests/test_release_subject.py'
       - '.github/workflows/runtime-subject-candidate.yml'
 
 permissions:
@@ -38,7 +40,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          subject=$(python3 scripts/release_subject_manifest.py)
+          subject=$(python scripts/release_subject.py --scope runtime --ref HEAD)
           tree=$(git rev-parse HEAD^{tree})
           printf 'subject=%s\n' "$subject" >> "$GITHUB_OUTPUT"
           printf 'tree=%s\n' "$tree" >> "$GITHUB_OUTPUT"

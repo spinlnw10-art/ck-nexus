@@ -4,7 +4,6 @@ on:
   push:
     branches: [release/q10-q16-closure]
   workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -92,7 +91,7 @@ jobs:
         run: |
           docker logs cknexus-candidate > docker-server.log 2>&1 || true
           tree=$(git rev-parse HEAD^{tree})
-          subject=$(python3 scripts/release_subject_manifest.py)
+          subject=$(python scripts/release_subject.py --scope runtime --ref HEAD)
           python - "$HEAD_SHA" "$tree" "$subject" "$RUN_ID" <<'PY'
           import json,sys
           from pathlib import Path

@@ -2,24 +2,27 @@
 """Read-only CK-NEXUS development status collector. Python stdlib only."""
 from __future__ import annotations
 
-import http.client
 import json
 import os
 import re
-import ssl
 import subprocess
 import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlparse
+from urllib.request import Request
+
+try:
+    from scripts._safe_http import safe_urlopen_allowlisted
+except ImportError:
+    from _safe_http import safe_urlopen_allowlisted
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = Path(os.getenv("CKNEXUS_DEV_STATUS_FILE", ROOT / "data/dev_status.json"))
+OUTPUT = ROOT / "data/dev_status.json"
 TIMEOUT = 20
-DASHSCOPE_BASE_URL = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-DASHSCOPE_HOST = "dashscope-intl.aliyuncs.com"
-DASHSCOPE_REQUEST_PATH = "/compatible-mode/v1/chat/completions"
 SECRET_PATTERNS = (
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/-]+=*"),
     re.compile(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)[^\s,;]+"),
@@ -233,19 +236,37 @@ def probe_qwen_daily() -> dict[str, Any]:
                 "status": "error",
             }
         key = os.getenv("DASHSCOPE_API_KEY", "").strip()
-        configured_base = os.getenv("DASHSCOPE_BASE_URL", "").strip().rstrip("/")
+        configured_base = os.getenv(
+            "DASHSCOPE_BASE_URL",
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        ).rstrip("/")
+        approved_bases = {
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        }
+        base = approved_bases.get(configured_base, "")
         model = os.getenv("QWEN_MODEL", "").strip()
         if not key or not model:
             return failed(
                 "authenticated Qwen daily probe",
                 RuntimeError("credentials or model not configured; no result cached"),
             )
-        # Keep the network destination entirely server-controlled. A custom
-        # endpoint is rejected rather than passed into the HTTP client.
-        if configured_base and configured_base != DASHSCOPE_BASE_URL:
+        parsed = urlparse(base)
+        allowed_hosts = {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"}
+        allowed_host = parsed.hostname in allowed_hosts
+        if (
+            parsed.scheme != "https"
+            or not allowed_host
+            or parsed.port not in (None, 443)
+            or parsed.username
+            or parsed.password
+            or parsed.path != "/compatible-mode/v1"
+            or parsed.query
+            or parsed.fragment
+        ):
             return failed(
                 "authenticated Qwen daily probe",
-                RuntimeError("DASHSCOPE_BASE_URL must match the pinned HTTPS endpoint"),
+                RuntimeError("DASHSCOPE_BASE_URL is not an approved HTTPS DashScope endpoint"),
             )
         body = json.dumps(
             {
@@ -254,51 +275,24 @@ def probe_qwen_daily() -> dict[str, Any]:
                 "max_tokens": 8,
             }
         ).encode()
-        tls_context = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
-        tls_context.verify_mode = ssl.CERT_REQUIRED
-        tls_context.check_hostname = True
-        connection = http.client.HTTPSConnection(
-            DASHSCOPE_HOST,
-            port=443,
-            timeout=15,
-            context=tls_context,
-        )
+        req = Request(base + "/chat/completions", data=body, headers={
+            "Authorization": "Bearer " + key, "Content-Type": "application/json"})
         started = time.monotonic()
         try:
-            connection.request(
-                "POST",
-                DASHSCOPE_REQUEST_PATH,
-                body=body,
-                headers={
-                    "Authorization": "Bearer " + key,
-                    "Content-Type": "application/json",
-                },
-            )
-            response = connection.getresponse()
-            payload = json.loads(response.read(65536))
-            success = response.status == 200 and bool(payload.get("choices"))
-            result = {
-                "last_success": now() if success else None,
-                "last_failure": None if success else now(),
-                "http_status": response.status,
-                "latency_seconds": round(time.monotonic() - started, 2),
-                "model": model,
-            }
-        except (http.client.HTTPException, TimeoutError, OSError) as exc:
-            result = {
-                "last_success": None,
-                "last_failure": now(),
-                "detail": type(exc).__name__,
-            }
-        finally:
-            connection.close()
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = state_file.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps({"date": today, "result": result, "collected_at": now()}, ensure_ascii=False)
+            with safe_urlopen_allowlisted(req, timeout=15, allowed_hosts=allowed_hosts) as response:
+                payload = json.loads(response.read(65536))
+                success = response.status == 200 and bool(payload.get("choices"))
+                result = {"last_success": now() if success else None,
+                          "last_failure": None if success else now(),
+                          "http_status": response.status,
+                          "latency_seconds": round(time.monotonic() - started, 2),
+                          "model": model}
+        except (HTTPError, URLError, TimeoutError, OSError) as exc:
+            result = {"last_success": None, "last_failure": now(),
+                      "detail": type(exc).__name__}
+        _write_owner_only_atomic(
+            state_file, {"date": today, "result": result, "collected_at": now()}
         )
-        os.chmod(tmp, 0o640)
-        os.replace(tmp, state_file)
         if result.get("last_success"):
             return item(result, "authenticated DashScope chat completion (max_tokens=8)")
         return {
@@ -311,20 +305,27 @@ def probe_qwen_daily() -> dict[str, Any]:
         return failed("authenticated Qwen daily probe", exc)
 
 
-def write_atomic(payload: dict[str, Any]) -> None:
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    safe = redact(payload)
-    fd, tmp_name = tempfile.mkstemp(prefix=".dev_status.", suffix=".tmp", dir=OUTPUT.parent)
+def _write_owner_only_atomic(
+    path: Path, payload: dict[str, Any], *, indent: int | None = None
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(safe, stream, ensure_ascii=False, indent=2)
+            json.dump(payload, stream, ensure_ascii=False, indent=indent)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(tmp_name, 0o640)
-        os.replace(tmp_name, OUTPUT)
+            os.fchmod(stream.fileno(), 0o600)
+        os.replace(tmp_name, path)
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
+
+
+def write_atomic(payload: dict[str, Any]) -> None:
+    _write_owner_only_atomic(OUTPUT, redact(payload), indent=2)
 
 
 if __name__ == "__main__":
