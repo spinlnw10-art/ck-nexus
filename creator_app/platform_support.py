@@ -14,6 +14,7 @@ def is_termux(environ: Mapping[str, str] | None = None, *, sys_platform: str | N
     prefix = env.get("PREFIX", "")
     return (
         platform_name == "android"
-        or prefix.startswith("/data/data/com.termux")
+        or prefix in {"/data/data/com.termux", "/data/data/com.termux/"}
+        or prefix.startswith("/data/data/com.termux/")
         or bool(env.get("TERMUX_VERSION"))
     )

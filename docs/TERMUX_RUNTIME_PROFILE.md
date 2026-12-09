@@ -29,7 +29,7 @@ source build that is known to be unreliable on Android.
 | PostgreSQL runtime binding | Not included in the Termux base profile | Supported with asyncpg |
 | Read-only repository analysis and agent planning | Supported | Supported |
 | Encrypted credential vault (Fernet) | Disabled unless cryptography is installed | Supported with cryptography |
-| Ed25519 OMNI signing and proof verification | Unavailable without cryptography; operation fails closed | Supported with cryptography |
+| Ed25519 OMNI signing and proof verification | Proof verification unavailable without cryptography; signing depends on the injected key provider | Supported with cryptography |
 | Linux namespaces, chroot and seccomp sandbox | Not a supported execution backend | Requires host capabilities and tests |
 | Uvicorn native accelerators (uvloop/httptools/watchfiles) | Uses asyncio/h11 fallback | Optional performance extras |
 | Delegated cgroup v2 enforcement | Not assumed available | Requires writable delegated cpu, memory, pids controllers and enabled subtree controllers |

@@ -4,7 +4,7 @@ import json
 from creator_app.council_authority import omni_evidence
 from creator_app.council_authority.omni_evidence import CouncilStoreEvidenceVerifier, verify
 from creator_app.council_authority.storage import AuthorityStore
-from tests.test_omni_issuer import request
+from tests.omni_support import request
 from tests.test_omni_provider import context
 
 
