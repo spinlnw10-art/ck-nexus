@@ -27,12 +27,20 @@ DEFAULT_EXCLUDES = {
     ".git", ".hg", ".svn", ".venv", "venv", "__pycache__", "node_modules",
     ".mypy_cache", ".pytest_cache", ".ruff_cache", "dist", "build",
 }
-SECRET_PATTERNS = [
+_COMMON_SECRET_PATTERNS = [
     ("private_key", re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
     ("github_token", re.compile(rb"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
     ("aws_access_key", re.compile(rb"\bAKIA[0-9A-Z]{16}\b")),
+]
+SECRET_PATTERNS = _COMMON_SECRET_PATTERNS + [
     ("generic_api_key_assignment", re.compile(
         rb"""(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret)\b\s*[:=]\s*(['"])[A-Za-z0-9_./+=-]{20,}\1"""
+    )),
+]
+# dotenv values are usually unquoted, so env files accept a bare assignment.
+DOTENV_SECRET_PATTERNS = _COMMON_SECRET_PATTERNS + [
+    ("generic_api_key_assignment", re.compile(
+        rb"""(?i)\b(?:api[_-]?key|access[_-]?token|client[_-]?secret)\b\s*[:=]\s*['"]?[A-Za-z0-9_./+=-]{20,}"""
     )),
 ]
 TEXT_SUFFIXES = {
@@ -103,7 +111,7 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                 result.update(status="limit_exceeded", error="entry_count_limit")
                 return result
             for info in infos:
-                name = info.filename
+                name = info.orig_filename
                 if _zip_name_is_unsafe(name):
                     result["unsafe_paths"].append(name[:240])
                 result["total_uncompressed_bytes"] += info.file_size
@@ -151,7 +159,8 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                                         raise zipfile.BadZipFile("declared_size_mismatch")
                             actual_bytes += written
                         except (OSError, RuntimeError, EOFError, NotImplementedError,
-                                zipfile.BadZipFile, zlib.error, lzma.LZMAError) as exc:
+                                zipfile.BadZipFile, zlib.error, lzma.LZMAError,
+                                UnicodeDecodeError) as exc:
                             result["status"] = "invalid"
                             result["testzip_error"] = type(exc).__name__
                             break
@@ -159,11 +168,13 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                             result.update(status="limit_exceeded",
                                           error="actual_uncompressed_size_limit")
                             return result
-            if (result["unsafe_paths"] or result["suspicious_compression"]
-                    or result["special_entries"]):
+            if (result["status"] == "ok"
+                    and (result["unsafe_paths"] or result["suspicious_compression"]
+                         or result["special_entries"])):
                 result["status"] = "review_required"
     except (OSError, RuntimeError, EOFError, NotImplementedError,
-            zipfile.BadZipFile, zlib.error, lzma.LZMAError) as exc:
+            zipfile.BadZipFile, zlib.error, lzma.LZMAError,
+            UnicodeDecodeError) as exc:
         result["status"] = "invalid"
         result["error"] = type(exc).__name__
     return result
@@ -229,7 +240,9 @@ def _read_fd(fd: int, expected: os.stat_result, max_file_bytes: int,
     if should_scan_text(rel, raw):
         if total > SECRET_SCAN_LIMIT:
             errors.append({"path": rel, "error": "secret_scan_size_limit_exceeded"})
-        for kind, pattern in SECRET_PATTERNS:
+        is_dotenv = Path(rel).name == ".env" or Path(rel).name.startswith(".env.")
+        patterns = DOTENV_SECRET_PATTERNS if is_dotenv else SECRET_PATTERNS
+        for kind, pattern in patterns:
             if pattern.search(raw):
                 findings.append({
                     "path": rel, "kind": kind, "severity": "high",

@@ -219,6 +219,45 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(result["testzip_error"], "duplicate_member_names")
             self.assertEqual(result["duplicate_entries"], ["same.txt"])
 
+    def test_unquoted_dotenv_assignment_is_scanned(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            assignment = "API_" + "KEY=abcdefghijklmnopqrstuvwx" + chr(10)
+            (root / ".env").write_text(assignment, encoding="utf-8")
+            report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
+            self.assertEqual(report["decision"], "REVIEW_REQUIRED")
+            self.assertEqual(report["secret_findings"][0]["kind"],
+                             "generic_api_key_assignment")
+
+    def test_zip_entry_with_embedded_nul_is_unsafe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nul.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("safe", "payload")
+            with zipfile.ZipFile(path) as archive:
+                info = archive.infolist()[0]
+            # zipfile truncates filename at NUL; orig_filename keeps the raw name.
+            info.orig_filename = "safe" + chr(0) + "txt"
+            with mock.patch.object(zipfile.ZipFile, "infolist", return_value=[info]):
+                result = audit.scan_zip(path, 10, 1024 * 1024)
+            # The entry name is flagged even though decompression then fails on
+            # the patched local header; the point is that it is never "ok".
+            self.assertNotEqual(result["status"], "ok")
+            self.assertEqual(result["unsafe_paths"], ["safe" + chr(0) + "txt"])
+
+    def test_fifo_is_skipped_instead_of_blocking(self):
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("FIFOs unavailable")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "source"
+            root.mkdir()
+            os.mkfifo(root / "pipe.txt")
+            report = audit.scan_tree(root, None, 1024 * 1024, 100, 1024 * 1024)
+            statuses = {item["status"] for item in report["files"]}
+            self.assertEqual(report["decision"], "REVIEW_REQUIRED")
+            self.assertIn("skipped_special_file", statuses)
+
     def test_zip_symlink_entries_require_review(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "special.zip"
