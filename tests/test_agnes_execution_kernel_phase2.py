@@ -33,7 +33,24 @@ def _agnes(tmp_path: Path) -> AgnesNervousSystem:
     )
 
 
+async def _require_sandbox_runtime(tmp_path: Path) -> None:
+    runner = LinuxNamespaceRunner(
+        SandboxPolicy(base_dir=tmp_path / "sandbox-health", repository_root=REPO)
+    )
+    health = await runner.health()
+    if not health["ready"]:
+        pytest.skip(f"namespace sandbox unavailable: {health.get('reason')}")
+
+
 def test_python_alias_resolves_to_trusted_system_python_when_missing(monkeypatch, tmp_path: Path):
+    trusted_candidates = (
+        "/opt/pyvenv/bin/python",
+        "/usr/local/bin/python3",
+        "/usr/bin/python3",
+        "/bin/python3",
+    )
+    if not any(Path(candidate).is_file() for candidate in trusted_candidates):
+        pytest.skip("no trusted system Python is installed in this host environment")
     runner = LinuxNamespaceRunner(
         SandboxPolicy(base_dir=tmp_path / "runtime", repository_root=REPO)
     )
@@ -45,6 +62,14 @@ def test_python_alias_resolves_to_trusted_system_python_when_missing(monkeypatch
 
 
 def test_python_alias_rejects_virtualenv_symlink_outside_trusted_roots(monkeypatch, tmp_path: Path):
+    trusted_candidates = (
+        "/opt/pyvenv/bin/python",
+        "/usr/local/bin/python3",
+        "/usr/bin/python3",
+        "/bin/python3",
+    )
+    if not any(Path(candidate).is_file() for candidate in trusted_candidates):
+        pytest.skip("no trusted system Python is installed in this host environment")
     runner = LinuxNamespaceRunner(
         SandboxPolicy(base_dir=tmp_path / "runtime", repository_root=REPO)
     )
@@ -87,6 +112,7 @@ def _patch_request(*, approval_id: str | None = None, workspace_id: str = "ws-ph
 @pytest.mark.asyncio
 @skip_on_termux
 async def test_linux_namespace_runner_isolates_network_and_host_root(tmp_path: Path):
+    await _require_sandbox_runtime(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
     script = work / "probe.py"
@@ -118,6 +144,7 @@ async def test_linux_namespace_runner_isolates_network_and_host_root(tmp_path: P
 @pytest.mark.asyncio
 @skip_on_termux
 async def test_timeout_kills_process_group(tmp_path: Path):
+    await _require_sandbox_runtime(tmp_path)
     work = tmp_path / "work"
     work.mkdir()
     runner = LinuxNamespaceRunner(
@@ -164,6 +191,7 @@ async def test_runtime_fails_closed_without_omni_context_factory(tmp_path: Path)
 @pytest.mark.asyncio
 @skip_on_termux
 async def test_code_patch_requires_sticky_approval_then_runs_in_sandbox(tmp_path: Path):
+    await _require_sandbox_runtime(tmp_path)
     agnes = _agnes(tmp_path)
     step = _patch_request()
     waiting = await agnes.execute_skill(
@@ -200,6 +228,7 @@ async def test_code_patch_requires_sticky_approval_then_runs_in_sandbox(tmp_path
 @pytest.mark.asyncio
 @skip_on_termux
 async def test_test_and_security_scan_run_on_same_isolated_workspace(tmp_path: Path):
+    await _require_sandbox_runtime(tmp_path)
     agnes = _agnes(tmp_path)
     step = _patch_request(workspace_id="ws-chain")
     waiting = await agnes.execute_skill(
@@ -338,6 +367,7 @@ def test_phase2_status_does_not_claim_production_safe(tmp_path: Path):
 @pytest.mark.asyncio
 @skip_on_termux
 async def test_system_mounts_are_read_only_and_output_is_bounded(tmp_path: Path):
+    await _require_sandbox_runtime(tmp_path)
     work = tmp_path / "work-ro"
     work.mkdir()
     runner = LinuxNamespaceRunner(
@@ -385,6 +415,7 @@ def test_command_guard_denies_shell_and_network_git():
 @pytest.mark.asyncio
 @skip_on_termux
 async def test_api_phase2_approval_then_execute(tmp_path: Path):
+    await _require_sandbox_runtime(tmp_path)
     from fastapi.testclient import TestClient
 
     from creator_app.api import create_app
