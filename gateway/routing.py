@@ -6,16 +6,17 @@ from urllib.parse import unquote, urljoin, urlsplit
 from .config import RoutePolicy
 from .errors import GatewayError
 
-_FORBIDDEN_PATH_CHARS = ("\\", "%", "\x00", ";")
+_FORBIDDEN_PATH_CHARS = ("\\", "%", "\x00", ";", "?", "#")
 
 
 def validate_request_path(path: str) -> str:
     """Reject paths that could be re-normalised to escape a route prefix.
 
     ``path`` is the ASGI path, already percent-decoded once by the server. Any remaining
-    ``%`` means double encoding; backslashes, ``;`` matrix params, control characters,
-    empty segments and dot-segments are refused instead of normalised so that the path
-    authorised by the route policy is byte-for-byte the path sent upstream.
+    ``%`` means double encoding; backslashes, ``;`` matrix params, ``?`` query and ``#``
+    fragment delimiters, control characters, empty segments and dot-segments are refused
+    instead of normalised so that the path authorised by the route policy is byte-for-byte
+    the path sent upstream.
     """
     if not path.startswith("/"):
         raise GatewayError("BAD_PATH", "Request path is not allowed.", 400)

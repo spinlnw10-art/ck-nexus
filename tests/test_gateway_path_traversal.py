@@ -32,10 +32,14 @@ ENCODED_ESCAPES = [
     f"{PREFIX}/%00/%2e%2e/admin",
     f"{PREFIX}//admin",
     f"{PREFIX}/%2f%2fevil.example/x",
+    f"{PREFIX}/x%3Fa=b",  # decoded '?' would start a query string upstream
+    f"{PREFIX}/x%23y",  # decoded '#' would become a fragment upstream
 ]
 
 # Raw ASGI paths (already decoded), validated directly; HTTP clients normalise some of these.
 RAW_ESCAPES = [
+    f"{PREFIX}/x?y=1",
+    f"{PREFIX}/x#fragment",
     f"{PREFIX}/../../admin",
     f"{PREFIX}/./x",
     f"{PREFIX}/..",
