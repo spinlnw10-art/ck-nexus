@@ -4,12 +4,16 @@ import time
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives.asymmetric import rsa
-
-from creator_app.device_bridge.jwt_jwks_verifier import JwtJwksTokenVerifier, JwtJwksVerifierConfig
 
 pytest.importorskip("cryptography")
 jwt = pytest.importorskip("jwt")
+
+from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
+
+from creator_app.device_bridge.jwt_jwks_verifier import (  # noqa: E402
+    JwtJwksTokenVerifier,
+    JwtJwksVerifierConfig,
+)
 
 
 @pytest.fixture
