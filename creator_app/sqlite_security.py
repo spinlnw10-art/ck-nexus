@@ -202,7 +202,14 @@ def connect_sqlite_database(
                 if checked_path == database:
                     raise OSError("SQLite database or sidecar path changed while connecting")
                 # SQLite may rotate a journal, WAL or SHM file during connect.
-                # The replacement was just checked for type and owner above.
+                # Validate the replacement with the same rules as the original.
+                try:
+                    replacement = _open_checked(
+                        checked_path, writable=not readonly, create=False
+                    )
+                except FileNotFoundError:
+                    continue
+                os.close(replacement)
                 continue
         return connection
     except BaseException:
