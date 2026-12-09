@@ -6,6 +6,8 @@ from fastapi.testclient import TestClient
 
 from creator_app.api import create_app
 from creator_app.config import Settings
+from creator_app.runtime import CreatorRuntime
+from creator_app.schemas import RunRequest
 
 
 def settings(tmp_path: Path, **overrides) -> Settings:
@@ -191,3 +193,20 @@ def test_delete_session_removes_history(tmp_path: Path):
         assert response.status_code == 200
         assert response.json()["records"] == 1
         assert client.get("/api/runs", params={"session_id": "test-session"}).json() == []
+
+
+def test_creator_runtime_build_input_serializes_brief_as_utf8_json(tmp_path: Path):
+    request = RunRequest(
+        agent_id="script-writer",
+        prompt="สร้างเนื้อหาสำหรับ CK-NEXUS",
+        session_id="runtime-json-test",
+        audience="ผู้ใช้ชาวไทย",
+        platform="Web",
+        tone="ชัดเจน",
+        language="ไทย",
+    )
+
+    rendered = CreatorRuntime._build_input(request)
+    assert "CK-NEXUS" in rendered
+    assert "ผู้ใช้ชาวไทย" in rendered
+    assert '"language": "ไทย"' in rendered
