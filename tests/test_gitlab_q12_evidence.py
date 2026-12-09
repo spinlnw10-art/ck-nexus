@@ -97,6 +97,9 @@ def test_junit_gate_requires_executed_tests_and_no_failures(junit, expected):
 
 
 def test_cgroup_manager_uses_configured_delegated_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "creator_app.agnes.execution.phase3.hardening.TRUSTED_CGROUP_BASE", str(tmp_path)
+    )
     root = tmp_path / "delegated"
     root.mkdir()
     (root / "cgroup.controllers").write_text("cpu memory pids")
