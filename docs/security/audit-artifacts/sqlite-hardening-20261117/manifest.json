@@ -1,16 +1,15 @@
 {
   "schema": "cknexus-evidence-manifest/v1",
-  "created_at_utc": "2026-11-17T04:48:25.718693+00:00",
+  "created_at_utc": "2026-11-17T03:00:30+00:00",
   "repository": "spinlnw10-art/ck-nexus",
-  "branch": "integration/termux-change-sync-policy-20261117",
+  "branch": "security/sqlite-hardening-20261117",
   "base_commit": "4d1366cef3cbdd18aa174bdf67308567635c750a",
-  "code_commit": "7d820b5ee6b146065b8e7d0f16a6f81febace249",
-  "state": "PR #373 remains open and unmerged; SQLite-related review fixes are committed; 117 focused tests pass on the exact code commit; latest GitHub CI for this commit was still in progress at evidence capture; no deployment; production NO-GO.",
+  "state": "PR #374 remains open; tested code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7 is pushed; 39 targeted tests pass; Ruff lint and format pass on all six changed Python files; four GitHub workflows pass; SonarCloud Code Analysis is cancelled; one required approval is outstanding; billing-lock status is NOT VERIFIED; no merge or deployment.",
   "files": [
     {
       "path": "creator_app/sqlite_security.py",
-      "sha256": "e2e51c060f6b0253848e4e613c4deee707a5b0b321990f88203ec09da695d577",
-      "bytes": 7952
+      "sha256": "b7d4c1507d9be9701a1484f6ad85b7f1aef259b449753fe7626de8c5d104d90b",
+      "bytes": 7804
     },
     {
       "path": "creator_app/brain/journal.py",
@@ -23,29 +22,14 @@
       "bytes": 7755
     },
     {
-      "path": "creator_app/control_plane/task_store.py",
-      "sha256": "e2306e2d6eca7e81ee3e2bb8e309b178a389dcd1c2f45b27f020b33ea0c69407",
-      "bytes": 10982
-    },
-    {
       "path": "creator_app/global_knowledge/ebook_store.py",
       "sha256": "28fdcf2ad1a9c00289a0f832d90698cf9d6ef287c6619eb7579b8ff9b87b1ac2",
       "bytes": 11361
     },
     {
-      "path": "creator_app/council_authority/storage.py",
-      "sha256": "82b360cf6afee97e02da3c057bd127f3e4074fbb4608531e18ba4dd98aaa41ae",
-      "bytes": 8026
-    },
-    {
       "path": "tests/test_brain_runtime.py",
-      "sha256": "8c60f95c08ba6bd5372587540cfa1bc0da1d35e0ed15d0c8f8453e02fec6b442",
-      "bytes": 15877
-    },
-    {
-      "path": "tests/test_control_plane_task_store.py",
-      "sha256": "0fbb52137939c062702fa5cfa7b0b38e576f4090d78fbce7a1799ad7bd302e97",
-      "bytes": 9271
+      "sha256": "9cef23d1343aa3fc1dd9c8fe5b43f35ac8f7d311c2219b0090fd9e5fb33e72b6",
+      "bytes": 15098
     },
     {
       "path": "tests/capability_fabric/test_ebook_store.py",
@@ -53,71 +37,121 @@
       "bytes": 6426
     },
     {
-      "path": "tests/test_council_capability_authority.py",
-      "sha256": "db8ed5da4680c5f2819cd764ff7dec4b5231fe9d5c03b989c782432790fa4d57",
-      "bytes": 15388
+      "path": "docs/security/SQLITE_STORAGE_PLATFORM_SCOPE.md",
+      "sha256": "9bd33478f906ca333b5c8a4ba90c76a93a0f9ee6c456e4c78bd9cbad8b9b85b8",
+      "bytes": 2248
     }
   ],
   "checks": {
     "pytest": {
-      "result": "PASS",
-      "count": "117 passed",
-      "duration_seconds": 16.45,
-      "scope": "12 focused test modules covering agent metadata, browser wrapper, BrainJournal, TaskStore, AuthorityStore, OMNI transport, n8n transport, EbookKnowledgeStore, creator API, development API and R7 API contract.",
-      "code_commit": "7d820b5ee6b146065b8e7d0f16a6f81febace249"
+      "current_revision": "39 passed, 1 warning, 3.00s; tests/test_brain_runtime.py and tests/capability_fabric/test_ebook_store.py; exact code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7; VPS; defusedxml 0.7.1 installed only in a temporary /tmp virtual environment.",
+      "full_suite_current_revision": "NOT_RUN_TO_COMPLETION; system environment lacks FastAPI, SQLAlchemy, MCP, Uvicorn, python-dotenv, Pydantic, and httpx; only the two targeted test files were run.",
+      "historical_full_suite": "1008 passed, 2 skipped; 70.54s; code commit 54510a991a2b67a58b99976e1a92ade48b284108; historical only"
     },
-    "ruff_check": "PASS on all 19 changed Python files",
-    "ruff_format": "PASS on 17 changed Python files; creator_app/api.py and creator_app/unified_control.py retained baseline formatting to avoid unrelated formatting churn.",
-    "git_diff_check": "PASS",
-    "workflow_yaml_parse": "PASS for .github/workflows/universal-system-ci.yml",
-    "sqlite_regressions": {
-      "database_path_disappearing_during_connect": "PASS; raises OSError and closes connection",
-      "readonly_isolation_level": "PASS; explicit isolation_level forwarded",
-      "brain_journal_task_store_shared_state": "PASS; new shared .state directory is 0700 and DB files are 0600",
-      "existing_nonprivate_task_store_directory": "PASS; rejected without chmod",
-      "ebook_readonly_missing_parent": "PASS; no directory created",
-      "authority_store_symlink_database": "PASS; target remains unchanged",
-      "authority_store_nonprivate_directory": "PASS; rejected without chmod"
+    "ruff": "PASS on all six changed Python source/test files (VPS, exact code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7)",
+    "ruff_format": "PASS on all six changed Python source/test files (VPS, exact code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7)",
+    "git_diff_check": "PASS on commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7 (HEAD^..HEAD)",
+    "bandit": {
+      "current_revision": "NOT_RERUN",
+      "historical_result": "PASS",
+      "historical_scope": "Four changed Python source modules on prior code revision 54510a9",
+      "historical_findings": "No findings reported; exit 0"
     },
-    "transport_regressions": {
-      "omni_redirect": "PASS; actual 302 response raises HTTPError and is not followed",
-      "environment_proxy": "PASS; direct transport ignores HTTP_PROXY/HTTPS_PROXY",
-      "empty_query_fragment_delimiters": "PASS; literal trailing ? and # rejected",
-      "shared_http_transport": "PASS; OMNI and n8n clients use one no-proxy/no-redirect helper"
+    "pip_audit": {
+      "current_revision": "NOT_RERUN",
+      "historical_result": "PASS_WITH_UNAUDITED_LOCAL_PACKAGE",
+      "historical_known_vulnerabilities": "None reported among auditable packages on prior code revision 54510a9",
+      "historical_skipped_dependencies": [
+        "ck-nexus-creator: not found on PyPI"
+      ]
     },
-    "browser_screenshot_retention": "PASS; caller-owned artifacts limited to 10 and 24 hours; unrelated directories retained",
-    "agent_profile_metadata": "PASS; role-specific assertions and multiline tools allowlist validation",
+    "sqlite_security_regressions": {
+      "symlinked_journal": "PASS",
+      "symlinked_shm": "PASS",
+      "symlinked_wal": "PASS (existing regression)",
+      "database_path_swap_during_connect": "PASS (deterministic monkeypatched path replacement; not a concurrent race stress test)",
+      "existing_owned_directory_permissions": "PASS: newly created DB parent is 0700; existing non-private parent is rejected without changing its mode",
+      "readonly_ebook_missing_parent": "PASS (no directory created)",
+      "readonly_isolation_level_forwarding": "PASS",
+      "tilde_journal_path_consistency": "PASS",
+      "nofollow_missing_flag_test": "PASS (monkeypatch deletion is portable)",
+      "unsupported_posix_primitives": "PASS: fails closed if geteuid or O_NOFOLLOW is absent",
+      "dangling_symlink_absence_assertion": "PASS in targeted pytest suite on code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7"
+    },
+    "historical_runtime_observations": {
+      "sqlite_quick_check": "ok (observed on VPS before this candidate revision; not rerun against candidate data)",
+      "service": "cknexus-creator.service active (observed on VPS; not a deployment of this PR)",
+      "database_permissions": {
+        "directory": "0700",
+        "file": "0600",
+        "owner": "cknexus-creator:cknexus-creator"
+      }
+    },
+    "independent_review": {
+      "codex": {
+        "result": "NO_ACTIONABLE_FINDINGS",
+        "reviewed_commit": "54510a991a2b67a58b99976e1a92ade48b284108",
+        "scope": "Eight-file SQLite-only commit diff; read-only Codex CLI review",
+        "summary": "No actionable defects identified. One speculative P1 note was self-qualified by the reviewer as not a direct issue and was not substantiated.",
+        "limitations": [
+          "This review does not replace hosted CI or the pending Cubic re-review."
+        ]
+      },
+      "cubic": {
+        "result": "FIVE_FINDINGS_ON_PR_HEAD_46cdd053; FIXES_PUSHED_IN_998c80b; RE_REVIEW_PENDING",
+        "previous_review_run": "d638eda3-7700-5053-ae83-3c4fa6abd6a7",
+        "fix_commit": "5d7955a93cab1ebf96dd4d35d4b50ab9753edecb",
+        "independent_signoff": "NOT_CLAIMED"
+      }
+    },
     "github_actions": {
-      "current_code_commit": "IN_PROGRESS at evidence capture",
-      "previous_commit_939aae0": "7 of 7 workflows passed"
+      "status": "PARTIAL_SUCCESS; FOUR_WORKFLOWS_PASS; SONARCLOUD_CANCELLED; CODERABBIT_SKIPPED",
+      "evidence": "On code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7: CK-NEXUS CI run 44006591546 PASS; Security Attack Regression 44006591579 PASS; Research Stack Integration 44006591586 PASS; AI Factory Preflight 44006591603 PASS; SonarCloud Code Analysis check 133783603128 CANCELLED with generic failed-analysis summary; CodeRabbit SKIPPED.",
+      "tests_started": true
     },
-    "historical_only": {
-      "full_repository_pytest": "1019 passed, 2 skipped on earlier pre-review revision; not rerun on this commit",
-      "bandit": "0 high / 0 medium / 0 low on earlier revision; not rerun on this commit",
-      "pip_audit": "0 known vulnerabilities among 84 auditable packages on earlier revision; local package not auditable; not rerun on this commit",
-      "sqlite_quick_check": "ok on earlier runtime observation; not rerun on current deployed database",
-      "creator_service": "active on earlier runtime observation; no deployment performed in this change"
+    "pr": {
+      "number": 374,
+      "state": "OPEN",
+      "url": "https://github.com/spinlnw10-art/ck-nexus/pull/374",
+      "base": "main",
+      "changed_files": 9,
+      "merge_performed": false,
+      "production_deployment_performed": false,
+      "head_reference": "Pushed code/test commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7; evidence-only follow-up may advance the live PR head.",
+      "review_decision": "REVIEW_REQUIRED",
+      "merge_state": "BLOCKED",
+      "required_approving_reviews": 1,
+      "approvals_received": 0,
+      "required_status_checks": [
+        "test",
+        "preflight",
+        "attack-regression"
+      ]
+    },
+    "current_revision": {
+      "commit": "998c80b838bff7b6696d3f01fd7ba2d227ddcfa7",
+      "targeted_pytest": "39 passed, 1 warning, 3.00s; tests/test_brain_runtime.py and tests/capability_fabric/test_ebook_store.py; exact code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7; VPS; defusedxml 0.7.1 installed only in a temporary /tmp virtual environment.",
+      "ruff": "PASS on all six changed Python source/test files (VPS, exact code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7)",
+      "ruff_format": "PASS on all six changed Python source/test files (VPS, exact code commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7)",
+      "git_diff_check": "PASS on commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7 (HEAD^..HEAD)",
+      "full_suite": "NOT_RUN_TO_COMPLETION_MISSING_SYSTEM_DEPENDENCIES",
+      "bandit": "NOT_RERUN",
+      "pip_audit": "NOT_RERUN"
     }
   },
-  "pr": {
-    "number": 373,
-    "state": "OPEN",
-    "head_commit": "7d820b5ee6b146065b8e7d0f16a6f81febace249",
-    "base_commit": "4d1366cef3cbdd18aa174bdf67308567635c750a",
-    "changed_files": 63,
-    "commits": 15,
-    "additions": 2735,
-    "deletions": 186,
-    "merge_performed": false,
-    "deployment_performed": false
-  },
   "limitations": [
-    "This evidence covers the listed SQLite source/test files, not the full 63-file PR.",
-    "Focused tests pass on the exact code commit; the full repository suite was not rerun on this commit.",
-    "Bandit and pip-audit results are historical and were not rerun on this commit.",
-    "No full independent review of all 63 files is claimed.",
-    "Some P1 findings affect the previously signed 11-file owner-signoff subject. Those files were preserved; editing them would invalidate the existing attestation and requires a new explicit owner sign-off.",
-    "Automatic GitOps publishing remains fail-closed; no publish authorization was enabled.",
-    "Q10-Q16 are not closed and Production remains NO-GO."
+    "PR #374 remains open; tested code/test commit 998c80b838bff7b6696d3f01fd7ba2d227ddcfa7 is pushed; no merge or deployment performed.",
+    "Targeted pytest: 39 passed, 1 warning on the exact pushed code commit; full repository test suite not run to completion because the system environment lacks multiple project dependencies.",
+    "Ruff lint, Ruff format, and git diff check pass on the exact pushed code commit.",
+    "Four GitHub workflows passed on the pushed commit; SonarCloud Code Analysis was cancelled with a generic failed-analysis summary; CodeRabbit was skipped.",
+    "Branch protection requires one approving review; zero approvals are recorded and the PR review decision is REVIEW_REQUIRED.",
+    "Latest Cubic review identified five findings on prior head 46cdd053; fixes were pushed in 998c80b; a fresh Cubic re-review is pending.",
+    "The personal GitHub billing-lock state after transfer is NOT VERIFIED. Four GitHub workflows now run and pass; a pre-transfer check annotation had cited a billing issue.",
+    "Bandit and pip-audit were not rerun on the current code commit; previous results remain historical.",
+    "The hardened SQLite backend is POSIX-only (Linux/macOS); it fails closed on native Windows until a secure handle/ACL implementation exists.",
+    "Only the leaf DB parent managed by prepare_private_sqlite_parent is mode 0700; ancestors created with parents=True retain umask-derived modes. Existing non-private leaf directories are rejected without chmod.",
+    "The deterministic path-swap test is not a concurrent TOCTOU stress test.",
+    "WAL/SHM files SQLite creates after connection return are protected from other UIDs by the private directory; hostile same-UID processes remain inside the documented trust boundary.",
+    "Production readiness and Q10-Q16 closure are not established."
   ]
 }

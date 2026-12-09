@@ -3,7 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True, slots=True)
+# Not frozen: Starlette clears ``exc.__traceback__`` after handling a request, and a
+# frozen dataclass rejects that assignment (Starlette >= 1.10 raises TypeError here).
+# Exceptions must stay mutable for traceback bookkeeping; immutability is enforced by
+# the call sites instead.
+@dataclass(slots=True)
 class GatewayError(Exception):
     code: str
     message: str

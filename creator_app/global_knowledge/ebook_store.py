@@ -8,6 +8,7 @@ physically deleting its provenance or content.
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -24,6 +25,13 @@ from creator_app.sqlite_security import (
     connect_sqlite_database,
     prepare_private_sqlite_parent,
 )
+
+_ALLOWED_DB_ROOTS = (
+    Path("/var/lib/cknexus-knowledge"),
+    Path.home() / "data" / "knowledge",
+    Path.home() / "knowledge",
+)
+
 
 _SEARCH_SQL = """SELECT c.chunk_id, c.source_sha256, d.title, d.filename,
     c.chapter_id, c.chapter_order, c.chunk_order, c.text, c.rights_basis
@@ -54,9 +62,15 @@ class EbookKnowledgeStore:
     """Bounded local store with deterministic citations and source revocation."""
 
     def __init__(self, path: str | Path) -> None:
-        """Resolve the database path once, then use only private local storage."""
-        requested_path = Path(path).expanduser()
-        self.path = requested_path.parent.resolve() / requested_path.name
+        """Accept only the fixed database filename under a code-defined storage root."""
+        requested_path = os.fspath(path)
+        for configured_root in _ALLOWED_DB_ROOTS:
+            trusted_root = configured_root.expanduser().resolve()
+            approved_path = trusted_root / "ebooks.sqlite3"
+            if requested_path == os.fspath(approved_path):
+                self.path = approved_path
+                return
+        raise ValueError("knowledge database path is outside approved local storage roots")
 
     def initialize(self) -> None:
         self.path = prepare_private_sqlite_parent(self.path)

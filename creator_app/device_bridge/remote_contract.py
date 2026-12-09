@@ -181,6 +181,9 @@ def build_remote_auth(config: RemoteBridgeConfig) -> AuthSettings:
         resource_server_url=AnyHttpUrl(validated.resource_server_url),
         validate_token_resource=True,
         required_scopes=[validated.required_scope],
+        # Defense in depth: the MCP bearer middleware also refuses tokens whose RFC 8707
+        # resource/audience is not this server, independent of the custom verifier.
+        validate_token_resource=True,
     )
 
 

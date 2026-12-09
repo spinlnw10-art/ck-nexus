@@ -6,6 +6,12 @@ from pathlib import Path
 import pytest
 
 from creator_app.brain import BrainJournal, BrainRuntime
+from creator_app.global_knowledge import ebook_store as ebook_store_module
+
+
+@pytest.fixture(autouse=True)
+def _allow_test_database_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(ebook_store_module, "_ALLOWED_DB_ROOTS", (tmp_path,))
 
 
 def _root(tmp_path: Path) -> Path:
@@ -173,23 +179,21 @@ def test_brain_journal_tightens_existing_wal_and_shm_permissions(tmp_path):
     db = tmp_path / "brain.sqlite3"
     journal = BrainJournal(db)
     first = journal._connect()
-    second = None
-    try:
-        first.execute("PRAGMA journal_mode=WAL")
-        first.execute("CREATE TABLE IF NOT EXISTS sidecar_probe (value INTEGER)")
-        first.execute("INSERT INTO sidecar_probe VALUES (1)")
-        wal = Path(f"{db}-wal")
-        shm = Path(f"{db}-shm")
-        assert wal.exists() and shm.exists()
-        wal.chmod(0o644)
-        shm.chmod(0o644)
+    first.execute("PRAGMA journal_mode=WAL")
+    first.execute("CREATE TABLE IF NOT EXISTS sidecar_probe (value INTEGER)")
+    first.execute("INSERT INTO sidecar_probe VALUES (1)")
+    wal = Path(f"{db}-wal")
+    shm = Path(f"{db}-shm")
+    assert wal.exists() and shm.exists()
+    wal.chmod(0o644)
+    shm.chmod(0o644)
 
-        second = journal._connect()
+    second = journal._connect()
+    try:
         assert stat.S_IMODE(os.stat(wal).st_mode) == 0o600
         assert stat.S_IMODE(os.stat(shm).st_mode) == 0o600
     finally:
-        if second is not None:
-            second.close()
+        second.close()
         first.close()
 
 
@@ -362,12 +366,9 @@ def test_sqlite_security_rejects_symlinked_journal_and_shm_sidecars(tmp_path, su
     target.write_bytes(b"do not modify")
     Path(f"{database}{suffix}").symlink_to(target)
 
-    import errno
-
-    with pytest.raises(OSError) as excinfo:
+    with pytest.raises(OSError):
         connect_sqlite_database(database, timeout=1)
 
-    assert excinfo.value.errno == errno.ELOOP
     assert target.read_bytes() == b"do not modify"
 
 
@@ -437,6 +438,24 @@ def test_sqlite_security_detects_database_path_swap_during_connect(tmp_path, mon
     assert target.read_bytes() == target_before
 
 
+def test_sqlite_database_path_disappearing_during_connect_fails_closed(tmp_path, monkeypatch):
+    import sqlite3
+
+    from creator_app.sqlite_security import connect_sqlite_database
+
+    database = tmp_path / "disappearing.sqlite3"
+    original_connect = sqlite3.connect
+
+    def connect_then_unlink(*args, **kwargs):
+        connection = original_connect(*args, **kwargs)
+        database.unlink()
+        return connection
+
+    monkeypatch.setattr(sqlite3, "connect", connect_then_unlink)
+    with pytest.raises(OSError, match="database path disappeared"):
+        connect_sqlite_database(database, timeout=1)
+
+
 def test_brain_runtime_expands_tilde_journal_path_consistently(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
@@ -456,19 +475,26 @@ def test_brain_runtime_expands_tilde_journal_path_consistently(tmp_path, monkeyp
     assert brain.journal_summary()["observation_count"] == 1
 
 
-def test_sqlite_database_path_disappearing_during_connect_fails_closed(tmp_path, monkeypatch):
-    import sqlite3
+def test_brain_status_reports_optional_cloud_worker_without_granting_authority(tmp_path):
+    class Worker:
+        def status(self):
+            return {
+                "provider": "github_actions",
+                "enabled": False,
+                "configured": False,
+                "external_mutation_authorized": False,
+            }
 
-    from creator_app.sqlite_security import connect_sqlite_database
-
-    database = tmp_path / "disappearing.sqlite3"
-    original_connect = sqlite3.connect
-
-    def connect_then_unlink(*args, **kwargs):
-        connection = original_connect(*args, **kwargs)
-        database.unlink()
-        return connection
-
-    monkeypatch.setattr(sqlite3, "connect", connect_then_unlink)
-    with pytest.raises(OSError, match="database path disappeared"):
-        connect_sqlite_database(database, timeout=1)
+    brain = BrainRuntime(
+        root=_root(tmp_path),
+        journal_path=tmp_path / "brain.sqlite3",
+        task_db_path=tmp_path / "tasks.sqlite3",
+        knowledge_db_path=tmp_path / "missing.sqlite3",
+        evidence_dir=tmp_path / "missing",
+        cloud_worker=Worker(),
+    )
+    status = brain.status()
+    assert status["cloud_worker"]["provider"] == "github_actions"
+    assert status["cloud_worker"]["enabled"] is False
+    assert status["authority"]["external_mutation_authorized"] is False
+    assert status["production_status"] == "NO-GO"

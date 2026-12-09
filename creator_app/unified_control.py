@@ -6,10 +6,11 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 
+from creator_app.access_guard import enforce_access_token
 from creator_app.development_control import (
     COMPETENCY_CRITERIA,
     DevelopmentState,
@@ -257,22 +258,14 @@ def install_unified_control(app: FastAPI) -> FastAPI:
         )
 
     async def require_control_token(
+        request: Request,
         authorization: str | None = Header(default=None),
     ) -> None:
-        expected = settings.access_token
-        if not expected:
-            return
-        supplied = ""
-        if authorization and authorization.startswith("Bearer "):
-            supplied = authorization.removeprefix("Bearer ").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "error": "UNAUTHORIZED",
-                    "message": "A valid CK-NEXUS access token is required.",
-                },
-            )
+        enforce_access_token(
+            settings,
+            authorization,
+            request.client.host if request.client else None,
+        )
 
     @app.get("/control", include_in_schema=False)
     async def unified_control_page() -> FileResponse:
