@@ -56,6 +56,7 @@ def should_scan_text(rel: str, sample: bytes) -> bool:
     # credential files with unusual or no names are not silently skipped.
     return b"\x00" not in sample[:8192]
 
+
 READ_CHUNK = 1024 * 1024
 SECRET_SCAN_LIMIT = 2 * 1024 * 1024
 ZIP_RATIO_LIMIT = 1000
@@ -160,7 +161,7 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                     or result["special_entries"]):
                 result["status"] = "review_required"
     except (OSError, RuntimeError, EOFError, NotImplementedError,
-            zipfile.BadZipFile, zlib.error) as exc:
+            zipfile.BadZipFile, zlib.error, lzma.LZMAError) as exc:
         result["status"] = "invalid"
         result["error"] = type(exc).__name__
     return result
