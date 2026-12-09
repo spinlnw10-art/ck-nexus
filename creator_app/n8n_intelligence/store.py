@@ -9,6 +9,39 @@ from pathlib import Path
 
 from .models import N8NExecutionEvent
 
+EVENTS_TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS n8n_events (
+        event_id TEXT PRIMARY KEY,
+        execution_id TEXT NOT NULL,
+        event_json TEXT NOT NULL,
+        repeat_count INTEGER NOT NULL DEFAULT 1,
+        first_seen REAL NOT NULL DEFAULT (CAST(strftime('%s','now') AS REAL)),
+        last_seen REAL NOT NULL DEFAULT (CAST(strftime('%s','now') AS REAL))
+    )
+"""
+
+CHECKPOINT_TABLE_DDL = """
+    CREATE TABLE IF NOT EXISTS n8n_checkpoint (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        value TEXT
+    )
+"""
+
+LEGACY_TIMESTAMP_MARKER = "unixepoch"
+
+LEGACY_EVENTS_QUERY = """
+    SELECT event_id,execution_id,event_json,repeat_count,
+           CAST(COALESCE(first_seen, strftime('%s','now')) AS REAL),
+           CAST(COALESCE(last_seen, strftime('%s','now')) AS REAL)
+    FROM n8n_events
+"""
+
+EVENTS_INSERT_SQL = (
+    "INSERT INTO n8n_events("
+    "event_id,execution_id,event_json,repeat_count,first_seen,last_seen"
+    ") VALUES(?,?,?,?,?,?)"
+)
+
 
 class N8NIntelligenceStore:
     def __init__(self, database: str | Path) -> None:
@@ -19,22 +52,25 @@ class N8NIntelligenceStore:
         path.chmod(0o600)
         with closing(self._connect()) as connection:
             connection.execute("PRAGMA journal_mode=WAL")
-            connection.executescript(
-                """
-                CREATE TABLE IF NOT EXISTS n8n_events (
-                    event_id TEXT PRIMARY KEY,
-                    execution_id TEXT NOT NULL,
-                    event_json TEXT NOT NULL,
-                    repeat_count INTEGER NOT NULL DEFAULT 1,
-                    first_seen REAL NOT NULL DEFAULT (unixepoch('now')),
-                    last_seen REAL NOT NULL DEFAULT (unixepoch('now'))
-                );
-                CREATE TABLE IF NOT EXISTS n8n_checkpoint (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    value TEXT
-                );
-                """
-            )
+            connection.execute(EVENTS_TABLE_DDL)
+            connection.execute(CHECKPOINT_TABLE_DDL)
+            self._migrate_events_table(connection)
+
+    def _migrate_events_table(self, connection: sqlite3.Connection) -> None:
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='n8n_events'"
+        ).fetchone()
+        if row is None or LEGACY_TIMESTAMP_MARKER not in (row["sql"] or "").lower():
+            return
+        legacy_rows = connection.execute(LEGACY_EVENTS_QUERY).fetchall()
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("ALTER TABLE n8n_events RENAME TO n8n_events_legacy")
+        connection.execute(EVENTS_TABLE_DDL)
+        connection.executemany(
+            EVENTS_INSERT_SQL, [tuple(legacy) for legacy in legacy_rows]
+        )
+        connection.execute("DROP TABLE n8n_events_legacy")
+        connection.execute("COMMIT")
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.database, timeout=10, isolation_level=None)
@@ -60,7 +96,8 @@ class N8NIntelligenceStore:
                 return True, 1
             count = int(row["repeat_count"]) + 1
             connection.execute(
-                "UPDATE n8n_events SET repeat_count=?, last_seen=unixepoch('now') WHERE event_id=?",
+                "UPDATE n8n_events SET repeat_count=?, "
+                "last_seen=CAST(strftime('%s','now') AS REAL) WHERE event_id=?",
                 (count, event.event_id),
             )
             connection.commit()

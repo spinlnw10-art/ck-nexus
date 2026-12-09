@@ -34,15 +34,15 @@ if [ -n "$UV_BIN" ]; then
       --no-install-package httptools \
       --no-install-package watchfiles
   else
-    log "Reconciling locked runtime and development dependencies with uv"
-    "$UV_BIN" sync --extra dev --frozen
+    log "Reconciling all locked project extras and development dependencies with uv"
+    "$UV_BIN" sync --all-extras --dev --frozen
   fi
 elif [ "$IS_TERMUX" = "yes" ]; then
   log "ERROR: Termux startup requires uv to avoid compiling unsupported native crypto wheels." >&2
   log "Install uv in Termux, then run ./start_unified.sh again." >&2
   exit 1
 elif .venv/bin/python -m pip --version >/dev/null 2>&1; then
-  log "uv not found; reconciling the editable project and dev extra with pip"
+  log "uv not found; installing the editable project and dev extra with pip"
   .venv/bin/python -m pip install -e ".[dev]"
 else
   log "ERROR: uv is unavailable and this virtual environment has no pip module." >&2
@@ -55,7 +55,8 @@ if [ ! -f .env.local ]; then
   cp .env.example .env.local
 fi
 
-BIND_CONFIG=$(.venv/bin/python -c 'import os; from dotenv import load_dotenv; load_dotenv(".env.local", override=False); print(os.getenv("CKNEXUS_HOST", "127.0.0.1")); print(os.getenv("PORT", "8000"))')
+# Load the same dotenv configuration as Settings.from_env() without printing secrets.
+BIND_CONFIG=$(.venv/bin/python -c 'import os; from creator_app.config import Settings; Settings.from_env(); print(os.getenv("CKNEXUS_HOST", "127.0.0.1")); print(os.getenv("PORT", "8000"))')
 HOST=$(printf '%s\n' "$BIND_CONFIG" | sed -n '1p')
 PORT_VALUE=$(printf '%s\n' "$BIND_CONFIG" | sed -n '2p')
 STARTUP_TIMEOUT="${CKNEXUS_STARTUP_TIMEOUT_SECONDS:-90}"
