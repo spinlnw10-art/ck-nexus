@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Read-only CK-NEXUS repository and ZIP evidence auditor (stdlib only)."""
+"""Read-only CK-NEXUS repository and ZIP evidence auditor (stdlib only).
+
+The directory inventory uses ``os.fwalk``, so this tool runs on POSIX systems
+(Linux, macOS). It needs Python 3.10 or newer.
+"""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +11,7 @@ import contextlib
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import stat
@@ -14,7 +19,7 @@ import tempfile
 import zipfile
 import zlib
 from collections import Counter, defaultdict
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 VERSION = "0.2.0"
@@ -35,6 +40,22 @@ TEXT_SUFFIXES = {
     ".ini", ".cfg", ".env", ".sh", ".bash", ".md", ".txt", ".sql", ".xml",
     ".properties", ".conf", ".gradle", ".pem", ".key", ".crt",
 }
+# Names without a usable suffix that still carry credentials in practice.
+SECRET_FILE_NAMES = {".env", ".npmrc", ".netrc", ".pypirc", ".git-credentials"}
+SECRET_FILE_PREFIXES = (".env.", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+
+def should_scan_text(rel: str, sample: bytes) -> bool:
+    """Decide if a file is text enough to run the secret patterns over."""
+    path = Path(rel)
+    name = path.name
+    if path.suffix.lower() in TEXT_SUFFIXES or name == "Dockerfile":
+        return True
+    if name in SECRET_FILE_NAMES or name.startswith(SECRET_FILE_PREFIXES):
+        return True
+    # Fall back to the content: a file without NUL bytes is treated as text, so
+    # credential files with unusual or no names are not silently skipped.
+    return b"\x00" not in sample[:8192]
+
 READ_CHUNK = 1024 * 1024
 SECRET_SCAN_LIMIT = 2 * 1024 * 1024
 ZIP_RATIO_LIMIT = 1000
@@ -104,15 +125,37 @@ def scan_zip_bytes(data: bytes, display_path: str, max_entries: int,
                 result["status"] = "review_required"
                 result["testzip_error"] = "encrypted_entries_not_verified"
             else:
-                try:
-                    bad = archive.testzip()
-                    if bad:
-                        result["status"] = "corrupt"
-                        result["testzip_error"] = bad[:240]
-                except (OSError, RuntimeError, EOFError, NotImplementedError,
-                        zipfile.BadZipFile, zlib.error) as exc:
-                    result["status"] = "invalid"
-                    result["testzip_error"] = type(exc).__name__
+                names = [info.filename for info in infos]
+                duplicates = sorted({name for name in names if names.count(name) > 1})
+                actual_bytes = 0
+                if duplicates:
+                    result["duplicate_entries"] = duplicates[:20]
+                    result["status"] = "review_required"
+                    result["testzip_error"] = "duplicate_member_names"
+                else:
+                    for info in infos:
+                        if info.is_dir():
+                            continue
+                        try:
+                            with archive.open(info) as member:
+                                written = 0
+                                while True:
+                                    chunk = member.read(READ_CHUNK)
+                                    if not chunk:
+                                        break
+                                    written += len(chunk)
+                                    if written > info.file_size:
+                                        raise zipfile.BadZipFile("declared_size_mismatch")
+                            actual_bytes += written
+                        except (OSError, RuntimeError, EOFError, NotImplementedError,
+                                zipfile.BadZipFile, zlib.error, lzma.LZMAError) as exc:
+                            result["status"] = "invalid"
+                            result["testzip_error"] = type(exc).__name__
+                            break
+                        if actual_bytes > max_uncompressed:
+                            result.update(status="limit_exceeded",
+                                          error="actual_uncompressed_size_limit")
+                            return result
             if (result["unsafe_paths"] or result["suspicious_compression"]
                     or result["special_entries"]):
                 result["status"] = "review_required"
@@ -179,10 +222,10 @@ def _read_fd(fd: int, expected: os.stat_result, max_file_bytes: int,
     extension_counts[suffix] += 1
     if zip_data is not None:
         archives.append(scan_zip_bytes(bytes(zip_data), rel, max_zip_entries, max_zip_bytes))
-    if suffix in TEXT_SUFFIXES or Path(rel).name == "Dockerfile":
+    raw = bytes(secret_sample)
+    if should_scan_text(rel, raw):
         if total > SECRET_SCAN_LIMIT:
             errors.append({"path": rel, "error": "secret_scan_size_limit_exceeded"})
-        raw = bytes(secret_sample)
         for kind, pattern in SECRET_PATTERNS:
             if pattern.search(raw):
                 findings.append({
@@ -209,7 +252,10 @@ def scan_tree(root: Path, output: Path | None, max_file_bytes: int,
         errors.append({"path": getattr(exc, "filename", None) or ".",
                        "error": type(exc).__name__})
 
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+    # O_NONBLOCK keeps a FIFO swapped in after the stat from hanging the scan;
+    # the descriptor checks below then reject it as a special file.
+    flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
+             | getattr(os, "O_NONBLOCK", 0))
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     for current, dirs, names, dir_fd in os.fwalk(
             root, topdown=True, follow_symlinks=False, onerror=traversal_error):
@@ -267,7 +313,9 @@ def scan_tree(root: Path, output: Path | None, max_file_bytes: int,
     decision = "REVIEW_REQUIRED" if errors or findings or archives_bad or files_skipped else "PASS"
     return {
         "schema_version": "cknexus.audit.v1", "tool": "cknexus-audit-evidence",
-        "tool_version": VERSION, "generated_at": datetime.now(UTC).isoformat(),
+        "tool_version": VERSION,
+        # timezone.utc, not the 3.11+ datetime.UTC alias: this tool supports 3.10.
+        "generated_at": datetime.now(timezone.utc).isoformat(),  # noqa: UP017
         "root_label": root.name, "read_only": True, "decision": decision,
         "summary": {
             "files_hashed": sum(f["status"] == "hashed" for f in files),
