@@ -202,7 +202,11 @@ def test_qwen_probe_writes_owner_only_state_without_path_chmod(tmp_path, monkeyp
     monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
     monkeypatch.setenv("QWEN_MODEL", "qwen-test")
     monkeypatch.delenv("DASHSCOPE_BASE_URL", raising=False)
-    monkeypatch.setattr(collector, "urlopen", lambda _request, timeout: Response())
+    monkeypatch.setattr(
+        collector,
+        "safe_urlopen_allowlisted",
+        lambda _request, timeout, allowed_hosts: Response(),
+    )
     monkeypatch.setattr(collector.os, "chmod", reject_path_chmod)
 
     result = collector.probe_qwen_daily()

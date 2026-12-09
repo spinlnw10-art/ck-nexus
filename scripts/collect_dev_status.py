@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+try:
+    from scripts._safe_http import safe_urlopen_allowlisted
+except ImportError:
+    from _safe_http import safe_urlopen_allowlisted
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "data/dev_status.json"
@@ -231,10 +236,15 @@ def probe_qwen_daily() -> dict[str, Any]:
                 "status": "error",
             }
         key = os.getenv("DASHSCOPE_API_KEY", "").strip()
-        base = os.getenv(
+        configured_base = os.getenv(
             "DASHSCOPE_BASE_URL",
             "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         ).rstrip("/")
+        approved_bases = {
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        }
+        base = approved_bases.get(configured_base, "")
         model = os.getenv("QWEN_MODEL", "").strip()
         if not key or not model:
             return failed(
@@ -242,10 +252,8 @@ def probe_qwen_daily() -> dict[str, Any]:
                 RuntimeError("credentials or model not configured; no result cached"),
             )
         parsed = urlparse(base)
-        allowed_host = (
-            parsed.hostname in {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"}
-            or bool(parsed.hostname and parsed.hostname.endswith(".maas.aliyuncs.com"))
-        )
+        allowed_hosts = {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"}
+        allowed_host = parsed.hostname in allowed_hosts
         if (
             parsed.scheme != "https"
             or not allowed_host
@@ -271,7 +279,7 @@ def probe_qwen_daily() -> dict[str, Any]:
             "Authorization": "Bearer " + key, "Content-Type": "application/json"})
         started = time.monotonic()
         try:
-            with urlopen(req, timeout=15) as response:
+            with safe_urlopen_allowlisted(req, timeout=15, allowed_hosts=allowed_hosts) as response:
                 payload = json.loads(response.read(65536))
                 success = response.status == 200 and bool(payload.get("choices"))
                 result = {"last_success": now() if success else None,
