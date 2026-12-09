@@ -7,6 +7,7 @@ import pytest
 
 from creator_app.credential_broker import CredentialBroker, CredentialId
 from creator_app.providers import (
+    ClaudeProviderAdapter,
     OllamaProviderAdapter,
     OpenAIProviderAdapter,
     UnsafeLocalProviderUrl,
@@ -96,3 +97,54 @@ async def test_ollama_qwen3_uses_bounded_non_thinking_request() -> None:
         "temperature": 0.7,
         "top_p": 0.8,
     }
+
+
+class _ClaudeResponse:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self._payload = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self) -> _ClaudeResponse:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self._payload
+
+
+async def test_claude_invoke_sends_the_messages_api_request(monkeypatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    captured: dict[str, object] = {}
+
+    def opener(request, timeout=None):
+        captured["url"] = request.full_url
+        captured["timeout"] = timeout
+        captured["payload"] = json.loads(request.data)
+        captured["headers"] = {k.lower(): v for k, v in request.header_items()}
+        return _ClaudeResponse(
+            {"content": [{"type": "text", "text": "answer from claude"}]}
+        )
+
+    adapter = ClaudeProviderAdapter(model="claude-sonnet-4-5", opener=opener)
+
+    assert adapter.is_available() is True
+    assert await adapter.invoke("hello") == "answer from claude"
+    assert captured["url"] == "https://api.anthropic.com/v1/messages"
+    assert captured["payload"]["messages"] == [{"role": "user", "content": "hello"}]
+    assert captured["headers"]["x-api-key"] == "test-key"
+
+
+def test_claude_is_unavailable_and_refuses_without_a_key(monkeypatch) -> None:
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    adapter = ClaudeProviderAdapter()
+
+    assert adapter.is_available() is False
+
+
+async def test_claude_rejects_an_empty_text_response(monkeypatch) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    adapter = ClaudeProviderAdapter(opener=lambda *_a, **_k: _ClaudeResponse({"content": []}))
+
+    with pytest.raises(RuntimeError, match="did not contain text"):
+        await adapter.invoke("hello")
