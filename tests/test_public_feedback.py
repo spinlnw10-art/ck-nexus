@@ -153,14 +153,12 @@ def test_staging_blocks_direct_access_to_private_static_assets(tmp_path: Path):
             assert client.get(private_asset).status_code == 401
 
 
-def test_staging_requires_access_token_at_startup(tmp_path: Path):
+def test_reachable_staging_bind_requires_access_token_at_startup(tmp_path: Path):
     settings = Settings(
         environment="staging",
         database_path=tmp_path / "staging-no-token.db",
         mock_ai=True,
         access_token="",
-        # main decides exposure from the bind address, so a reachable staging bind
-        # must fail closed without a token even on loopback-only development defaults.
         bind_host="0.0.0.0",
     )
     try:
@@ -168,7 +166,20 @@ def test_staging_requires_access_token_at_startup(tmp_path: Path):
     except RuntimeError as exc:
         assert "CKNEXUS_ACCESS_TOKEN" in str(exc)
     else:
-        raise AssertionError("staging startup must fail without CKNEXUS_ACCESS_TOKEN")
+        raise AssertionError("a reachable staging bind must fail without CKNEXUS_ACCESS_TOKEN")
+
+
+def test_loopback_staging_without_token_keeps_protected_paths_closed(tmp_path: Path):
+    settings = Settings(
+        environment="staging",
+        database_path=tmp_path / "staging-loopback-no-token.db",
+        mock_ai=True,
+        access_token="",
+    )
+    with TestClient(create_app(settings)) as client:
+        protected = client.get("/api/dev-status")
+        assert protected.status_code == 503
+        assert protected.json()["error"] == "ACCESS_CONTROL_NOT_CONFIGURED"
 
 
 def test_staging_rate_limits_invalid_authentication(tmp_path: Path):
