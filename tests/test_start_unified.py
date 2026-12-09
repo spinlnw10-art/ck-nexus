@@ -133,3 +133,39 @@ def test_wait_exits_immediately_when_server_process_has_exited() -> None:
     assert ready is False
     assert detail == "server process exited (pid=1234)"
     assert calls == 0
+
+
+def test_direct_opener_satisfies_the_real_probe_against_a_local_server() -> None:
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Ready(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+            body = json.dumps({"ready": True, "state": "ready"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args: object) -> None:
+            return None
+
+    server = HTTPServer(("127.0.0.1", 0), Ready)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        ready, detail = wait_for_health(
+            health_url("127.0.0.1", server.server_port),
+            timeout=5,
+            interval=0.05,
+            opener=direct_opener().open,
+            progress=lambda _message: None,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+    assert ready is True
+    assert detail == "ready=true"

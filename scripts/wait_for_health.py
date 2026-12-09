@@ -29,7 +29,10 @@ def health_url(host: str, port: int, path: str = "/health/ready") -> str:
 
 
 def direct_opener():
-    """Return an opener that never sends the loopback probe through an HTTP proxy."""
+    """Return an opener that never sends the loopback probe through an HTTP proxy.
+
+    The result is an OpenerDirector; pass ``direct_opener().open`` as ``opener``.
+    """
     return build_opener(ProxyHandler({}))
 
 
@@ -149,7 +152,7 @@ def main() -> int:
     url = health_url(args.host, args.port, args.path)
     print(f"[CK-NEXUS] Waiting for readiness at {url} (timeout={args.timeout:g}s)", flush=True)
     ready, detail = wait_for_health(
-        url, timeout=args.timeout, process_pid=args.pid, opener=direct_opener()
+        url, timeout=args.timeout, process_pid=args.pid, opener=direct_opener().open
     )
     if ready:
         print(f"[CK-NEXUS] Runtime is READY: {detail}", flush=True)
