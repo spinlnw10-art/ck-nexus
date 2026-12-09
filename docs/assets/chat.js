@@ -1,5 +1,5 @@
 (() => {
-const DEFAULT_API_BASE="https://trackbacks-constitutes-staffing-pressure.trycloudflare.com";
+const DEFAULT_API_BASE="";
 async function configuredApiBase(){try{const response=await fetch("./chat-config.json",{cache:"no-store",credentials:"omit",redirect:"error"});if(!response.ok)return "";const config=await response.json();const url=new URL(config.apiBase);if(url.protocol!=="https:"||url.username||url.password||url.search||url.hash)return "";return url.origin+url.pathname.replace(/\/$/,"");}catch{return "";}}
 const $=id=>document.getElementById(id);
 const state={apiBase:"",token:"",session:makeSession(),ready:false,busy:false,messages:[]};

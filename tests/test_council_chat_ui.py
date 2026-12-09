@@ -136,6 +136,10 @@ def test_public_chat_ui_uses_only_scoped_chat_api_and_session_storage():
         (root / "docs" / "chat-config.json").read_text(encoding="utf-8")
     )
     assert 'fetch("./chat-config.json"' in javascript
-    assert config["apiBase"].startswith("https://")
+    # An empty apiBase means no backend is configured yet. The portal must then
+    # start disconnected instead of calling a stale endpoint.
+    api_base = config["apiBase"]
+    assert api_base == "" or api_base.startswith("https://")
+    assert "trycloudflare.com" not in javascript
     assert "team.provider" in javascript
     assert "GEMINI DIRECT" not in javascript
