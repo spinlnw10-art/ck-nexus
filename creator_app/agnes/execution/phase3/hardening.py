@@ -84,7 +84,8 @@ class CgroupV2Manager:
         path = _contained_path(self.root, f"{self.group_prefix}-{safe}")
         path.mkdir(exist_ok=False)
         try:
-            _contained_path(path, "cpu.max").write_text(f"{limits.cpu_quota_us} {limits.cpu_period_us}")
+            cpu_max = f"{limits.cpu_quota_us} {limits.cpu_period_us}"
+            _contained_path(path, "cpu.max").write_text(cpu_max)
             _contained_path(path, "memory.max").write_text(str(limits.memory_max_bytes))
             _contained_path(path, "pids.max").write_text(str(limits.pids_max))
             if limits.io_max and _contained_path(path, "io.max").exists():
