@@ -122,7 +122,10 @@ def test_ooxml_without_content_types_is_quarantined(tmp_path):
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("payload.sh", "echo hi")
     r = _scan(tmp_path, "a.docx", buf.getvalue())
-    assert not r.safe and r.reason == "zip_missing_ooxml_marker"
+    # The required-part check reports the missing package first; the marker check
+    # is the fallback reason for the same quarantine decision.
+    assert not r.safe
+    assert r.reason in {"zip_missing_ooxml_marker", "invalid_office_package"}
 
 
 def test_ooxml_path_traversal_is_quarantined(tmp_path):

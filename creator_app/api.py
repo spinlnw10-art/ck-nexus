@@ -605,7 +605,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             detail={"error": "ATTACHMENT_TOO_LARGE"},
                         )
                     handle.write(chunk)
-            result = scan_attachment(temp_path)
+            declared = (file.content_type or "").partition(";")[0].strip().casefold()
+            result = scan_attachment(
+                temp_path,
+                declared_mime=(
+                    None
+                    if declared in {"", "application/octet-stream"}
+                    else file.content_type
+                ),
+            )
             return {
                 "safe": result.safe,
                 "status": result.status,
