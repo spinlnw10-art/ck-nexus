@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -14,6 +15,71 @@ from .errors import GatewayError
 from .proxy import HttpxUpstreamClient, UpstreamClient
 from .rate_limit import RedisTokenBucket
 from .routing import RouteRegistry
+
+RESERVED_HEADER_PREFIX = "x-ck-"
+# Credentials and framing the gateway must never relay from the client.
+_STRIPPED_REQUEST_HEADERS = frozenset(
+    {
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "host",
+        "content-length",
+        # RFC 9110 section 7.6.1 hop-by-hop headers
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "transfer-encoding",
+        "upgrade",
+        # client-controlled forwarding/origin metadata must not reach upstream as trusted
+        "forwarded",
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "x-forwarded-port",
+        "x-forwarded-prefix",
+        "x-real-ip",
+        "x-original-url",
+        "x-original-uri",
+        "x-rewrite-url",
+    }
+)
+
+
+def _canonical_header(name: str) -> str:
+    # Some servers/frameworks map "_" to "-" (CGI-style); treat both spellings as one name.
+    return name.strip().lower().replace("_", "-")
+
+
+def client_forwardable_headers(items: Iterable[tuple[str, str]]) -> dict[str, str]:
+    """Return client headers that are safe to relay upstream.
+
+    Gateway-owned ``X-CK-*`` identity headers, credentials, hop-by-hop headers (including any
+    named in ``Connection``) and forwarding metadata are dropped regardless of casing or
+    ``_``/``-`` spelling, so trusted identity can only come from the authenticated principal.
+    """
+    pairs = list(items)
+    connection_named = {
+        _canonical_header(token)
+        for key, value in pairs
+        if _canonical_header(key) == "connection"
+        for token in value.split(",")
+        if token.strip()
+    }
+    forwarded: dict[str, str] = {}
+    for key, value in pairs:
+        name = _canonical_header(key)
+        if (
+            name.startswith(RESERVED_HEADER_PREFIX)
+            or name in _STRIPPED_REQUEST_HEADERS
+            or name in connection_named
+        ):
+            continue
+        forwarded[key] = value
+    return forwarded
 
 
 class RateLimiter(Protocol):
@@ -126,19 +192,7 @@ def create_app(
             query=str(request.url.query),
             body=await request.body(),
             headers={
-                **{
-                    key: value
-                    for key, value in request.headers.items()
-                    if key.lower()
-                    not in {
-                        "authorization",
-                        "cookie",
-                        "proxy-authorization",
-                        "host",
-                        "content-length",
-                        "connection",
-                    }
-                },
+                **client_forwardable_headers(request.headers.items()),
                 HEADER: request.state.correlation_id,
                 "X-CK-Tenant-ID": identity.tenant_id,
                 "X-CK-Actor-ID": identity.actor_id,
