@@ -51,7 +51,7 @@ def test_status_is_read_only_and_reports_disabled_by_default():
 
 
 def test_dispatch_rejects_when_disabled_before_any_network_call(monkeypatch):
-    import creator_app.cloud_workers.github_actions as module
+    from creator_app.cloud_workers import github_actions as module
 
     def unexpected(*_args, **_kwargs):
         raise AssertionError("network call must not happen")
@@ -76,7 +76,7 @@ def test_dispatch_rejects_unbounded_task_inputs(task_kind, subject_sha):
 
 
 def test_dispatch_uses_fixed_workflow_and_only_allowlisted_inputs(monkeypatch):
-    import creator_app.cloud_workers.github_actions as module
+    from creator_app.cloud_workers import github_actions as module
 
     captured = {}
 
@@ -117,7 +117,7 @@ def test_dispatch_uses_fixed_workflow_and_only_allowlisted_inputs(monkeypatch):
 
 
 def test_status_matches_exact_correlation_id_and_redacts_token(monkeypatch):
-    import creator_app.cloud_workers.github_actions as module
+    from creator_app.cloud_workers import github_actions as module
 
     worker = _worker()
     request_id = "b" * 32

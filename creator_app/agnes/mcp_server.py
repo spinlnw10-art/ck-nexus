@@ -1374,6 +1374,8 @@ def cknexus_pinterest_references(limit: int = 50, offset: int = 0) -> dict[str, 
     except ValueError as exc:
         return _task_result_error("INVALID_PINTEREST_QUERY", str(exc))
 
+
+@mcp.tool()
 def cknexus_gitlab_duo_status() -> dict[str, Any]:
     """Return redacted local readiness for the governed GitLab Duo dispatcher."""
     return gitlab_duo_status()

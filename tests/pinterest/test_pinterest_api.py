@@ -50,7 +50,7 @@ def test_invalid_collection_request_is_rejected(board_id, limit):
 
 
 def test_list_board_pins_paginates_and_returns_only_metadata(monkeypatch):
-    import creator_app.pinterest_api as module
+    from creator_app import pinterest_api as module
 
     calls = []
 
@@ -116,7 +116,7 @@ def test_list_board_pins_paginates_and_returns_only_metadata(monkeypatch):
 
 
 def test_image_url_from_untrusted_host_is_not_retained(monkeypatch):
-    import creator_app.pinterest_api as module
+    from creator_app import pinterest_api as module
 
     body = {
         "items": [
