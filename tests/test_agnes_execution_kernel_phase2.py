@@ -14,7 +14,7 @@ from creator_app.agnes.execution.sandbox import (
     SandboxViolation,
 )
 from creator_app.agnes_runtime import AgnesNervousSystem
-from creator_app.termux_test_support import skip_on_termux
+from creator_app.termux_support import skip_on_termux
 from tests.omni_context_factory import make_test_omni_context
 
 REPO = Path(__file__).resolve().parents[1]

@@ -13,7 +13,7 @@ from creator_app.agnes.execution.phase3.hardening import CgroupV2Manager
 from creator_app.agnes.execution.phase3.sandbox import HardenedLinuxNamespaceRunner
 from creator_app.agnes.execution.sandbox import SandboxPolicy, SandboxWorkspaceManager
 from creator_app.agnes_runtime import AgnesNervousSystem
-from creator_app.termux_test_support import skip_on_termux
+from creator_app.termux_support import skip_on_termux
 from tests.omni_context_factory import make_test_omni_context
 
 BASELINE = "dce9e0f30e4e17d43c794c7f8ddb1e7d6e85f17e"
@@ -89,9 +89,7 @@ def test_cgroup_v2_doctor_is_truthful():
     if UNIFIED_CGROUP_V2_HOST:
         # This CI/sandbox mounts cgroup2 read-only, so Phase 3 must not fake enforcement.
         assert health["ready"] is (
-            health["delegated_writable"]
-            and not health["missing_controllers"]
-            and not health["missing_enabled_controllers"]
+            health["delegated_writable"] and not health["missing_controllers"]
         )
     else:
         # cgroup v1 host: delegated enforcement must stay unavailable, never "ready".

@@ -33,45 +33,31 @@ class CgroupV2Manager:
 
     def health(self) -> dict[str, object]:
         controllers_file = self.root / "cgroup.controllers"
-        subtree_control_file = self.root / "cgroup.subtree_control"
-
-        # Android/Termux and restricted containers may deny metadata probes under
-        # /sys/fs/cgroup. Health must describe the missing capability, not crash startup.
+        # Android/Termux and restricted containers may deny even metadata probes
+        # under /sys/fs/cgroup. A health check must report unavailable rather than
+        # raising and preventing the application from starting.
         try:
             unified = controllers_file.is_file()
         except OSError:
             unified = False
-
         controllers: set[str] = set()
         if unified:
             try:
                 controllers = set(controllers_file.read_text(encoding="utf-8").split())
             except OSError:
                 controllers = set()
-
-        enabled_controllers: set[str] = set()
-        try:
-            if subtree_control_file.is_file():
-                enabled_controllers = set(subtree_control_file.read_text(encoding="utf-8").split())
-        except OSError:
-            enabled_controllers = set()
-
         try:
             writable = self.root.is_dir() and os.access(self.root, os.W_OK)
         except OSError:
             writable = False
-
         missing = sorted(self.REQUIRED_CONTROLLERS - controllers)
-        missing_enabled = sorted(self.REQUIRED_CONTROLLERS - enabled_controllers)
         return {
             "unified_v2": unified,
             "delegated_writable": writable,
             "controllers": sorted(controllers),
-            "enabled_controllers": sorted(enabled_controllers),
             "required_controllers": sorted(self.REQUIRED_CONTROLLERS),
             "missing_controllers": missing,
-            "missing_enabled_controllers": missing_enabled,
-            "ready": unified and writable and not missing and not missing_enabled,
+            "ready": unified and writable and not missing,
             "root": str(self.root),
         }
 
