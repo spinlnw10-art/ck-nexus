@@ -238,15 +238,33 @@ def get_pinterest_client() -> PinterestAPIClient:
     return _PINTEREST_CLIENT
 
 
+PINTEREST_STATE_DIR = Path("/opt/cknexus-mcp/.state")
+PINTEREST_DB_NAME = "pinterest-references.sqlite3"
+
+
+def _pinterest_db_path() -> Path:
+    """Return the catalogue path inside the fixed private state directory.
+
+    ``CKNEXUS_PINTEREST_DB`` is documented as an optional file name only. The value is
+    reduced to its final component, so an environment variable cannot point the SQLite
+    catalogue outside ``PINTEREST_STATE_DIR``.
+    """
+    raw = (os.getenv("CKNEXUS_PINTEREST_DB") or "").strip()
+    name = os.path.basename(raw)
+    if name in {"", ".", ".."}:
+        name = PINTEREST_DB_NAME
+    candidate = (PINTEREST_STATE_DIR / name).resolve()
+    root = PINTEREST_STATE_DIR.resolve()
+    if root not in candidate.parents:
+        return root / PINTEREST_DB_NAME
+    return candidate
+
+
 def get_pinterest_store() -> PinterestReferenceStore:
     """Return the local reference-only Pinterest metadata catalogue."""
     global _PINTEREST_STORE
     if _PINTEREST_STORE is None:
-        path = os.getenv(
-            "CKNEXUS_PINTEREST_DB",
-            "/opt/cknexus-mcp/.state/pinterest-references.sqlite3",
-        )
-        _PINTEREST_STORE = PinterestReferenceStore(path)
+        _PINTEREST_STORE = PinterestReferenceStore(_pinterest_db_path())
     return _PINTEREST_STORE
 
 
