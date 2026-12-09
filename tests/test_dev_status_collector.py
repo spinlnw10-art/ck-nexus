@@ -13,18 +13,27 @@ collector = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(collector)
 
 
-def test_output_path_ignores_environment_override(monkeypatch) -> None:
-    import importlib.util
-
-    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", "/tmp/attacker-controlled.json")
-    spec = importlib.util.spec_from_file_location(
-        "collect_dev_status_env_test", MODULE_PATH
-    )
+def load_fresh_collector():
+    """Import the module again so OUTPUT is computed with the current environment."""
+    spec = importlib.util.spec_from_file_location("collect_dev_status_fresh", MODULE_PATH)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
 
-    assert module.OUTPUT == module.ROOT / "data" / "dev_status.json"
+
+def test_output_path_defaults_to_repository_data(monkeypatch) -> None:
+    monkeypatch.delenv("CKNEXUS_DEV_STATUS_FILE", raising=False)
+    fresh = load_fresh_collector()
+    assert fresh.OUTPUT == fresh.ROOT / "data" / "dev_status.json"
+
+
+def test_output_path_ignores_environment_override(monkeypatch, tmp_path) -> None:
+    target = tmp_path / "attacker-controlled.json"
+    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(target))
+    fresh = load_fresh_collector()
+    assert fresh.OUTPUT == fresh.ROOT / "data" / "dev_status.json"
+    assert str(target) not in str(fresh.OUTPUT)
 
 
 def test_collector_command_success_json(monkeypatch) -> None:
