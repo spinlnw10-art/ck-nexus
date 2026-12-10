@@ -16,8 +16,9 @@ jobs:
       run:
         working-directory: deploy/vps2-node-control-plane
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      # Pin by commit SHA: a moving tag can change the code under us.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
       - run: npm test

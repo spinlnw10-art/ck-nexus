@@ -5,7 +5,7 @@
   "description": "Isolated CK-NEXUS Node.js control-plane service for VPS2",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "start": "node server.mjs",

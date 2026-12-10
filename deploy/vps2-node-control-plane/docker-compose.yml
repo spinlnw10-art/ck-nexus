@@ -1,8 +1,8 @@
 services:
   ck-nexus-node:
     build: .
-    image: ck-nexus-node-control-plane:2.0.0
-    container_name: ck-nexus-node-control-plane
+    image: ck-nexus:2.0.0
+    container_name: ck-nexus
     restart: unless-stopped
     environment:
       PORT: "8787"
@@ -24,7 +24,10 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - cknexus_node_data:/data
+      - cknexus_data:/data
+    networks:
+      - default
+      - traefik
     logging:
       driver: json-file
       options:
@@ -32,4 +35,12 @@ services:
         max-file: "3"
 
 volumes:
-  cknexus_node_data:
+  # The deployed host already holds its data in this volume; keep the name so a
+  # redeploy adopts it instead of starting from an empty database.
+  cknexus_data:
+    external: true
+
+networks:
+  traefik:
+    external: true
+    name: ${CKNEXUS_TRAEFIK_NETWORK:-traefik}

@@ -12,7 +12,13 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { csvCell, cookieSecureAttribute, startScheduledWorkflows } from "./lib/security-utils.mjs";
+import {
+  csvCell,
+  cookieSecureAttribute,
+  startScheduledWorkflows,
+  tokenEquals,
+  assertPublicHttpUrl,
+} from "./lib/security-utils.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -603,23 +609,9 @@ async function execute(runId) {
           const headers = { "content-type": "application/json", "user-agent": "CK-NEXUS-engine/2.0" };
           Object.entries(c.headers || {}).forEach(([k, v]) => (headers[k] = String(render(v, ctx))));
           if (!/^https?:\/\//i.test(target)) throw new Error(`Blocked tool URL: ${target}`);
-          // SSRF protection: block private/internal IPs
-          try {
-            const _u = new URL(target);
-            const _h = _u.hostname;
-            const _blocked = ["localhost", "127.0.0.1", "0.0.0.0", "::1", "169.254.169.254", "metadata.google.internal"];
-            if (_blocked.includes(_h)) throw new Error("Blocked host (SSRF)");
-            const _m = _h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
-            if (_m) {
-              const a = parseInt(_m[1]), b = parseInt(_m[2]);
-              if (a === 10 || a === 127 || a === 0 ||
-                  (a === 172 && b >= 16 && b <= 31) ||
-                  (a === 192 && b === 168) ||
-                  (a === 169 && b === 254)) throw new Error("Blocked private IP (SSRF)");
-            }
-          } catch (e) {
-            if (e.message && e.message.includes("SSRF")) throw e;
-          }
+          // SSRF protection: a hostname is resolved first, so a name that points
+          // at a private address cannot pass a literal-only check.
+          await assertPublicHttpUrl(target);
           const tStart = Date.now();
           const res = await fetch(target, {
             method, headers,
@@ -936,8 +928,9 @@ async function api(req, res, url) {
   // external cron endpoint — for hosts that suspend idle Node processes
   if (p === "/api/system/tick") {
     if (!CRON_TOKEN) return json(res, { error: "cron not configured" }, 503);
-    const given = req.headers["x-cknexus-cron"] || url.searchParams.get("token") || "";
-    if (given !== CRON_TOKEN) return json(res, { error: "forbidden" }, 403);
+    // Header only: a token in the query string ends up in proxy and server logs.
+    const given = req.headers["x-cknexus-cron"] || "";
+    if (!tokenEquals(given, CRON_TOKEN)) return json(res, { error: "forbidden" }, 403);
     const out = await runDueSchedules(true);
     return json(res, { ok: true, ...out, at: nowISO() });
   }
@@ -1254,10 +1247,17 @@ async function api(req, res, url) {
   if (p === "/api/settings") {
     if (method === "GET") {
       const u = q.all("SELECT id,email,name,role,created_at FROM users ORDER BY created_at");
-      return json(res, {
-        values: q.all("SELECT key,value FROM settings").reduce((o, r) => { o[r.key] = safeJSON(r.value, r.value); return o; }, {}),
-        users: u,
-      });
+      const values = q.all("SELECT key,value FROM settings").reduce((o, r) => { o[r.key] = safeJSON(r.value, r.value); return o; }, {});
+      // Never send a stored API key back to the browser; report only whether one exists.
+      const llm = values["llm.endpoint"];
+      if (llm && typeof llm === "object") {
+        values["llm.endpoint"] = {
+          ...llm,
+          api_key: "",
+          has_key: !!(llm.api_key || process.env.CKNEXUS_LLM_KEY),
+        };
+      }
+      return json(res, { values, users: u });
     }
     if (method === "PATCH") {
       const b = await readBody(req);
@@ -1302,6 +1302,8 @@ async function api(req, res, url) {
   }
 
   if (p === "/api/system/reset-demo" && method === "POST") {
+    // Destructive: wipes every run and the audit chain. Admins only.
+    if (user.role !== "admin") return json(res, { error: "forbidden: admin only" }, 403);
     db.exec("DELETE FROM steps; DELETE FROM approvals; DELETE FROM runs; DELETE FROM notifications; DELETE FROM audit;");
     seed();
     audit(actor, "system.reset", "Demo data regenerated");
