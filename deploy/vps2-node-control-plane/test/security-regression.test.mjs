@@ -7,6 +7,7 @@ import {
   tokenEquals,
   assertPublicHttpUrl,
 } from "../lib/security-utils.mjs";
+import { lookup, render, evalCondition, operandNumber } from "../lib/condition.mjs";
 
 test("CSV cells quote commas and double embedded quotes", () => {
   assert.equal(csvCell('a,"b"'), '"a,""b"""');
@@ -66,9 +67,53 @@ test("a name with one private address among public ones is blocked", async () =>
   await assert.rejects(() => assertPublicHttpUrl("https://mixed.example.com/", lookup), /Blocked private IP/);
 });
 
+test("IPv4 addresses hidden in IPv6 hex form are blocked", async () => {
+  for (const url of ["http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/", "http://[::ffff:a9fe:a9fe]/", "http://[fd00::1]/", "http://[fe80::1]/", "http://[::]"]) {
+    await assert.rejects(() => assertPublicHttpUrl(url, fakeLookup({})), /SSRF/, url);
+  }
+  assert.equal(await assertPublicHttpUrl("http://[2606:2800:220:1:248:1893:25c8:1946]/", fakeLookup({})), "http://[2606:2800:220:1:248:1893:25c8:1946]/");
+});
+
 test("unresolvable names and non-HTTP schemes are blocked", async () => {
   await assert.rejects(() => assertPublicHttpUrl("https://nx.example.com/", fakeLookup({})), /DNS lookup failed/);
   await assert.rejects(() => assertPublicHttpUrl("file:///etc/passwd", fakeLookup({})), /Blocked tool URL/);
+});
+
+/* ---------------------------------------------------- condition evaluator */
+const money = { trigger: { payload: { amount: 78000 } } };
+
+test("a high invoice amount compares as a number", () => {
+  assert.equal(evalCondition("78000 > 50000", {}), true);
+  assert.equal(evalCondition("78,000 > 50,000", {}), true);
+  assert.equal(evalCondition("{{trigger.payload.amount}} > 50000", money), true);
+  assert.equal(evalCondition("{{trigger.payload.amount}} > 500000", money), false);
+});
+
+test("a missing left-side path fails closed", () => {
+  assert.equal(evalCondition("nope > 1000", {}), false);
+  assert.equal(evalCondition("nope", {}), false);
+});
+
+test("booleans, literals and string compares still work", () => {
+  assert.equal(evalCondition("true", {}), true);
+  assert.equal(evalCondition("approved", { approved: false }), false);
+  assert.equal(evalCondition("status == new", { status: "new" }), true);
+  assert.equal(evalCondition("name contains acme", { name: "Acme Corp" }), true);
+  assert.equal(evalCondition("name contains zzz", { name: "Acme Corp" }), false);
+  assert.equal(evalCondition("a == 1 && b == 2", { a: 1, b: 2 }), true);
+  assert.equal(evalCondition("a == 9 || b == 2", { a: 1, b: 2 }), true);
+});
+
+test("whitespace inside a number is not silently dropped", () => {
+  assert.equal(Number.isNaN(operandNumber("1 2")), true);
+  assert.equal(operandNumber(" 42 "), 42);
+  assert.equal(operandNumber("1,234.5"), 1234.5);
+});
+
+test("a template path cannot reach the prototype", () => {
+  assert.equal(lookup({ a: 1 }, "__proto__.polluted"), undefined);
+  assert.equal(lookup({ a: 1 }, "constructor"), undefined);
+  assert.equal(render("{{a}}", { a: 1 }), 1);
 });
 
 test("scheduler reports only runs whose start operation completed", async () => {

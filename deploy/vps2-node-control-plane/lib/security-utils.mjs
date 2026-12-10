@@ -53,21 +53,36 @@ function isPrivateIPv4(ip) {
   );
 }
 
+function ipv6Groups(ip) {
+  let addr = ip.toLowerCase();
+  const pct = addr.indexOf("%");
+  if (pct !== -1) addr = addr.slice(0, pct); // drop a zone id
+  const halves = addr.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  const missing = 8 - head.length - tail.length;
+  if (halves.length === 1 ? head.length !== 8 : missing < 0) return null;
+  const groups = [...head, ...Array(halves.length === 2 ? missing : 0).fill("0"), ...tail];
+  const nums = groups.map((g) => parseInt(g, 16));
+  return nums.some((n) => Number.isNaN(n)) ? null : nums;
+}
+
 function isPrivateIPv6(ip) {
   const addr = ip.toLowerCase();
   if (addr === "::" || addr === "::1") return true;
-  // IPv4-mapped form, e.g. ::ffff:127.0.0.1
-  const mapped = addr.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (mapped) return isPrivateIPv4(mapped[1]);
-  return (
-    addr.startsWith("fc") || // unique local fc00::/7
-    addr.startsWith("fd") ||
-    addr.startsWith("fe8") || // link-local fe80::/10
-    addr.startsWith("fe9") ||
-    addr.startsWith("fea") ||
-    addr.startsWith("feb") ||
-    addr.startsWith("ff") // multicast
-  );
+  const g = ipv6Groups(addr);
+  if (!g) return true; // unparsable: refuse
+  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible forms, including the
+  // hex spelling (::ffff:7f00:1) that the WHATWG URL parser can produce.
+  if (g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0 && (g[5] === 0xffff || g[5] === 0)) {
+    const v4 = [g[6] >> 8, g[6] & 0xff, g[7] >> 8, g[7] & 0xff].join(".");
+    if (isPrivateIPv4(v4)) return true;
+  }
+  if ((g[0] & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
+  if ((g[0] & 0xffc0) === 0xfe80) return true; // link-local fe80::/10
+  if ((g[0] & 0xff00) === 0xff00) return true; // multicast
+  return false;
 }
 
 function isBlockedAddress(ip) {

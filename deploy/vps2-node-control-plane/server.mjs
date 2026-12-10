@@ -19,6 +19,7 @@ import {
   tokenEquals,
   assertPublicHttpUrl,
 } from "./lib/security-utils.mjs";
+import { lookup, render, evalCondition } from "./lib/condition.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
@@ -377,89 +378,6 @@ function seedWorkflows() {
   }
 }
 
-/* ----------------------------------------------------------- template eval */
-const BLOCKED_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-function lookup(ctx, expr) {
-  const parts = String(expr).trim().replace(/^\[|\]$/g, "").split(".");
-  let cur = ctx;
-  for (const p of parts) {
-    if (cur == null || typeof cur !== "object") return undefined;
-    // Own properties only: a template cannot walk into Object.prototype.
-    if (BLOCKED_PATH_KEYS.has(p) || !Object.hasOwn(cur, p)) return undefined;
-    cur = cur[p];
-  }
-  return cur;
-}
-function render(tpl, ctx) {
-  if (typeof tpl !== "string") return tpl;
-  const whole = tpl.match(/^\{\{\s*([^}]+?)\s*\}\}$/);
-  if (whole) {
-    const v = lookup(ctx, whole[1]);
-    return v === undefined ? "" : v;
-  }
-  return tpl.replace(/\{\{\s*([^}]+?)\s*\}\}/g, (_, k) => {
-    const v = lookup(ctx, k);
-    if (v === undefined) return "";
-    return typeof v === "object" ? JSON.stringify(v) : String(v);
-  });
-}
-const UNRESOLVED = Symbol("unresolved");
-function operandNumber(v) {
-  if (typeof v === "number") return Number.isFinite(v) ? v : NaN;
-  if (typeof v !== "string") return NaN;
-  const s = v.trim().replace(/\s+/g, "");
-  const normalized = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, "") : s;
-  if (!/^-?\d+(\.\d+)?$/.test(normalized)) return NaN;
-  return Number(normalized);
-}
-function operandValue(raw, ctx, allowLiteral) {
-  // Literals compare as literals: "78000 > 50000" must be a numeric compare.
-  // On the left side a bare word is a context path; when that path is missing
-  // it stays unresolved so the condition fails closed. On the right side a
-  // bare word that is not a path is the literal the caller wrote ("status == new").
-  const text = String(raw).trim();
-  if (text.includes("{{")) {
-    const rendered = render(text, ctx);
-    return rendered === "" || rendered === undefined ? UNRESOLVED : rendered;
-  }
-  if (/^["'].*["']$/.test(text)) return text.slice(1, -1);
-  if (/^-?\d+(,\d{3})*(\.\d+)?$/.test(text)) return operandNumber(text);
-  if (/^(true|false)$/i.test(text)) return text.toLowerCase() === "true";
-  const v = lookup(ctx, text);
-  if (v !== undefined) return v;
-  return allowLiteral ? text : UNRESOLVED;
-}
-function evalCondition(expr, ctx) {
-  // Tiny, safe expression evaluator: no eval(). Supports && || comparisons and contains.
-  const ors = String(expr).split("||");
-  return ors.some((orPart) =>
-    orPart.split("&&").every((part) => {
-      const m = part.match(/^\s*(.+?)\s*(>=|<=|==|!=|>|<|contains)\s*(.+?)\s*$/);
-      if (!m) {
-        const v = operandValue(part, ctx, false);
-        if (v === UNRESOLVED) return false;
-        return !(v === false || v === "false" || v == null || v === 0 || v === "");
-      }
-      const left = operandValue(m[1], ctx, false);
-      const rightRaw = operandValue(m[3], ctx, true);
-      if (left === UNRESOLVED || rightRaw === UNRESOLVED) return false;
-      const right = String(rightRaw);
-      const ln = operandNumber(left), rn = operandNumber(right);
-      const bothNum = !Number.isNaN(ln) && !Number.isNaN(rn);
-      switch (m[2]) {
-        case ">": return bothNum ? ln > rn : String(left) > right;
-        case "<": return bothNum ? ln < rn : String(left) < right;
-        case ">=": return bothNum ? ln >= rn : String(left) >= right;
-        case "<=": return bothNum ? ln <= rn : String(left) <= right;
-        case "==": return bothNum ? ln === rn : String(left) === right;
-        case "!=": return bothNum ? ln !== rn : String(left) !== right;
-        case "contains": return String(left).toLowerCase().includes(right.toLowerCase());
-        default: return false;
-      }
-    })
-  );
-}
-
 /* --------------------------------------------------------------- LLM call */
 async function callLLM({ system, prompt }) {
   const cfg = getSetting("llm.endpoint", {}) || {};
@@ -615,11 +533,20 @@ async function execute(runId) {
           // at a private address cannot pass a literal-only check.
           await assertPublicHttpUrl(target);
           const tStart = Date.now();
+          // redirect:"manual" keeps the SSRF check meaningful; a redirect target
+          // is checked before it is followed.
           const res = await fetch(target, {
-            method, headers,
+            method, headers, redirect: "manual",
             body: ["GET", "HEAD"].includes(method) ? undefined : String(render(c.body || "", ctx) || "{}"),
             signal: AbortSignal.timeout(15000),
           });
+          if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get("location") || "";
+            if (!loc) throw new Error(`Tool redirected (HTTP ${res.status}) without a Location header`);
+            const next = new URL(loc, target).href;
+            await assertPublicHttpUrl(next);
+            throw new Error(`Tool redirected to ${next} — add the final URL to the node instead of following redirects`);
+          }
           const bodyText = trunc(await res.text(), 4000);
           output = { status: res.status, ok: res.ok, ms: Date.now() - tStart, url: target, body: bodyText, body_preview: trunc(bodyText, 240) };
           const conn = q.get("SELECT * FROM connectors WHERE base_url=?", c.url);
@@ -942,12 +869,12 @@ async function api(req, res, url) {
     const key = p.split("/").pop();
     const wf = q.get("SELECT * FROM workflows WHERE key=? OR id=?", key, key);
     if (!wf) return json(res, { error: "Unknown workflow" }, 404);
-    // webhook secret check (optional per workflow)
+    // A webhook may only fire with a secret. A workflow without one is not
+    // triggerable from outside, otherwise anyone could start a run.
     const whSecret = wf.webhook_secret || "";
-    if (whSecret) {
-      const provided = req.headers["x-webhook-secret"] || "";
-      if (provided !== whSecret) return json(res, { error: "forbidden" }, 403);
-    }
+    if (!whSecret) return json(res, { error: "webhook secret not configured" }, 503);
+    const provided = req.headers["x-webhook-secret"] || "";
+    if (!tokenEquals(provided, whSecret)) return json(res, { error: "forbidden" }, 403);
     const b = await readBody(req);
     const runId = await startRun(wf, "webhook", b, "webhook");
     return json(res, { run_id: runId, status: "accepted" }, 202);

@@ -35,8 +35,12 @@ services:
         max-file: "3"
 
 volumes:
-  # The deployed host already holds its data in this volume; keep the name so a
-  # redeploy adopts it instead of starting from an empty database.
+  # The running host keeps its database in the existing volume cknexus_data, so
+  # this file adopts that volume instead of creating an empty one. A host that
+  # deployed from an earlier version of this file has cknexus_node_data instead:
+  # rename it first, or the container starts on an empty database.
+  #   docker volume create cknexus_data_copy
+  #   docker run --rm -v cknexus_node_data:/from -v cknexus_data:/to alpine cp -a /from/. /to/
   cknexus_data:
     external: true
 
