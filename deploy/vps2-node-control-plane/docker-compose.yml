@@ -21,6 +21,7 @@ services:
       - "traefik.http.routers.ck-nexus-node.tls=true"
       - "traefik.http.routers.ck-nexus-node.tls.certresolver=letsencrypt"
       - "traefik.http.services.ck-nexus-node.loadbalancer.server.port=8787"
+      - "traefik.docker.network=${CKNEXUS_TRAEFIK_NETWORK:-traefik}"
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
