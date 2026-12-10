@@ -218,11 +218,15 @@ function seed() {
     }
   }
   if (!q.get("SELECT id FROM workflows LIMIT 1")) seedWorkflows();
-  seedHistory();
+  // Fabricated runs and audit rows belong to the demo only. A production
+  // database must start with an audit chain of real events.
+  if (DEMO_MODE) seedHistory();
   if (!q.get("SELECT id FROM audit LIMIT 1")) {
     audit("system", "system.boot", "CK-NEXUS control plane initialised");
-    audit("demo@cknexus.ai", "policy.updated", "PII redaction policy v3 enabled");
-    audit("system", "connector.health", "GitHub connector reachable");
+    if (DEMO_MODE) {
+      audit("demo@cknexus.ai", "policy.updated", "PII redaction policy v3 enabled");
+      audit("system", "connector.health", "GitHub connector reachable");
+    }
   }
   if (!DEMO_MODE) {
     const weak = q.get("SELECT email FROM users WHERE email='demo@cknexus.ai'");
@@ -1189,6 +1193,8 @@ async function api(req, res, url) {
       return json(res, { values, users: u });
     }
     if (method === "PATCH") {
+      // Settings hold secrets and system-wide switches, so they are admin only.
+      if (!isAdmin(user)) return json(res, { error: "forbidden: admin only" }, 403);
       const b = await readBody(req);
       Object.entries(b).forEach(([k, v]) => {
         if (k === "llm_key") { setSetting("llm.endpoint", { ...(getSetting("llm.endpoint", {}) || {}), api_key: String(v), has_key: !!v }); return; }
@@ -1205,6 +1211,8 @@ async function api(req, res, url) {
   }
 
   if (p === "/api/system/kill" && method === "POST") {
+    // The kill switch stops the whole workspace, so it is admin only.
+    if (!isAdmin(user)) return json(res, { error: "forbidden: admin only" }, 403);
     const b = await readBody(req);
     const halt = b.action === "halt";
     setSetting("system.halted", halt);
@@ -1232,7 +1240,7 @@ async function api(req, res, url) {
 
   if (p === "/api/system/reset-demo" && method === "POST") {
     // Destructive: wipes every run and the audit chain. Admins only.
-    if (user.role !== "admin") return json(res, { error: "forbidden: admin only" }, 403);
+    if (!isAdmin(user)) return json(res, { error: "forbidden: admin only" }, 403);
     db.exec("DELETE FROM steps; DELETE FROM approvals; DELETE FROM runs; DELETE FROM notifications; DELETE FROM audit;");
     seed();
     audit(actor, "system.reset", "Demo data regenerated");
