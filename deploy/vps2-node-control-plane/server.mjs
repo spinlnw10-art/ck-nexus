@@ -378,13 +378,15 @@ function seedWorkflows() {
 }
 
 /* ----------------------------------------------------------- template eval */
+const BLOCKED_PATH_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 function lookup(ctx, expr) {
   const parts = String(expr).trim().replace(/^\[|\]$/g, "").split(".");
   let cur = ctx;
   for (const p of parts) {
-    if (cur == null) return undefined;
-    if (Array.isArray(cur) && /^\d+$/.test(p)) cur = cur[Number(p)];
-    else cur = cur[p];
+    if (cur == null || typeof cur !== "object") return undefined;
+    // Own properties only: a template cannot walk into Object.prototype.
+    if (BLOCKED_PATH_KEYS.has(p) || !Object.hasOwn(cur, p)) return undefined;
+    cur = cur[p];
   }
   return cur;
 }
