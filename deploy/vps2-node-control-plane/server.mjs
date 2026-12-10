@@ -103,7 +103,12 @@ CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
 
 // Columns added after the first release. `IF NOT EXISTS` is not supported by
 // ALTER TABLE, so a duplicate-column error means the column is already there.
-try { db.exec("ALTER TABLE workflows ADD COLUMN webhook_secret TEXT"); } catch { /* already present */ }
+try {
+  db.exec("ALTER TABLE workflows ADD COLUMN webhook_secret TEXT");
+} catch (e) {
+  // Only a duplicate column is expected here; anything else must stop startup.
+  if (!/duplicate column name/i.test(String(e && e.message))) throw e;
+}
 
 const q = {
   get: (sql, ...a) => db.prepare(sql).get(...a),
@@ -1001,17 +1006,22 @@ async function api(req, res, url) {
     if (method === "GET") return json(res, { ...wf, graph: graphOf(wf) });
     if (method === "PUT" || method === "PATCH") {
       const b = await readBody(req);
+      // Validate the secret change first: a rejected request must not leave a
+      // half-written workflow behind.
+      const wantsSecret = b.webhook_secret !== undefined;
+      const secret = wantsSecret ? String(b.webhook_secret || "") : "";
+      if (wantsSecret) {
+        if (!isAdmin(user)) return json(res, { error: "forbidden: admin only" }, 403);
+        if (secret && secret.length < 16) return json(res, { error: "webhook secret must be 16+ characters" }, 400);
+      }
       const graph = b.graph ? JSON.stringify(b.graph) : wf.graph;
       q.run("UPDATE workflows SET name=?, description=?, graph=?, enabled=?, schedule_minutes=?, updated_at=? WHERE id=?",
         b.name ?? wf.name, b.description ?? wf.description, graph,
         b.enabled === undefined ? wf.enabled : b.enabled ? 1 : 0,
         b.schedule_minutes === undefined ? wf.schedule_minutes : Number(b.schedule_minutes) || 0,
         nowISO(), wf.id);
-      if (b.webhook_secret !== undefined) {
+      if (wantsSecret) {
         // Set or clear the hook secret. Without one the hook answers 503.
-        if (!isAdmin(user)) return json(res, { error: "forbidden: admin only" }, 403);
-        const secret = String(b.webhook_secret || "");
-        if (secret && secret.length < 16) return json(res, { error: "webhook secret must be 16+ characters" }, 400);
         q.run("UPDATE workflows SET webhook_secret=? WHERE id=?", secret || null, wf.id);
         audit(actor, "workflow.webhook_secret", secret ? "set" : "cleared");
       }
