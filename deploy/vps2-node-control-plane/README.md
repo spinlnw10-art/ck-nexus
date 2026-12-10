@@ -29,7 +29,7 @@ curl --fail --show-error "https://$CKNEXUS_HOST/api/health"
 
 `docker-compose.yml` uses the names of the running host: container `ck-nexus`, image `ck-nexus:2.0.0`, and the existing volume `cknexus_data`. A host that deployed from an older copy of this file has a volume called `cknexus_node_data` instead; copy its data into `cknexus_data` before `up`, or the service starts on an empty database.
 
-The compose file sets `HTTPS=1`, enables the Traefik HTTPS router, and binds the host port to loopback only. The Secure cookie attribute must remain enabled behind HTTPS.
+The compose file sets `HTTPS=1` and enables the Traefik HTTPS router. It also publishes the application port on `127.0.0.1:8787` **on purpose**: the health and smoke checks in this repository run on the host itself, and a loopback bind is not reachable from the internet. Remove that `ports:` entry if no local check is needed, and keep ingress through Traefik either way. The Secure cookie attribute must remain enabled behind HTTPS.
 
 ## Test
 

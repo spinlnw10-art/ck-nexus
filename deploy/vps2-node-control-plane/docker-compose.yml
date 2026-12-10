@@ -12,7 +12,9 @@ services:
       CKNEXUS_SCHEDULER: "1"
       CKNEXUS_ADMIN_EMAIL: "${CKNEXUS_ADMIN_EMAIL:?set CKNEXUS_ADMIN_EMAIL}"
       CKNEXUS_ADMIN_PASSWORD: "${CKNEXUS_ADMIN_PASSWORD:?set CKNEXUS_ADMIN_PASSWORD}"
-      CKNEXUS_CRON_TOKEN: "${CKNEXUS_CRON_TOKEN:?set CKNEXUS_CRON_TOKEN}"
+      # Empty turns /api/system/tick off. `:?` would reject an empty value, so
+      # the plain `-` form is used on purpose.
+      CKNEXUS_CRON_TOKEN: "${CKNEXUS_CRON_TOKEN:-}"
       HTTPS: "1"
     labels:
       - "traefik.enable=true"

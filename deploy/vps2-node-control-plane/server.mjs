@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS agents(
 CREATE TABLE IF NOT EXISTS workflows(
   id TEXT PRIMARY KEY, key TEXT UNIQUE, name TEXT, description TEXT,
   graph TEXT, enabled INTEGER DEFAULT 1, schedule_minutes INTEGER DEFAULT 0,
+  webhook_secret TEXT,
   last_run_at TEXT, created_at TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS runs(
   id TEXT PRIMARY KEY, workflow_id TEXT, workflow_name TEXT, trigger TEXT,
@@ -99,6 +100,10 @@ CREATE INDEX IF NOT EXISTS idx_steps_run ON steps(run_id, seq);
 CREATE INDEX IF NOT EXISTS idx_runs_wf ON runs(workflow_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit(ts);
 `);
+
+// Columns added after the first release. `IF NOT EXISTS` is not supported by
+// ALTER TABLE, so a duplicate-column error means the column is already there.
+try { db.exec("ALTER TABLE workflows ADD COLUMN webhook_secret TEXT"); } catch { /* already present */ }
 
 const q = {
   get: (sql, ...a) => db.prepare(sql).get(...a),
@@ -1002,6 +1007,14 @@ async function api(req, res, url) {
         b.enabled === undefined ? wf.enabled : b.enabled ? 1 : 0,
         b.schedule_minutes === undefined ? wf.schedule_minutes : Number(b.schedule_minutes) || 0,
         nowISO(), wf.id);
+      if (b.webhook_secret !== undefined) {
+        // Set or clear the hook secret. Without one the hook answers 503.
+        if (!isAdmin(user)) return json(res, { error: "forbidden: admin only" }, 403);
+        const secret = String(b.webhook_secret || "");
+        if (secret && secret.length < 16) return json(res, { error: "webhook secret must be 16+ characters" }, 400);
+        q.run("UPDATE workflows SET webhook_secret=? WHERE id=?", secret || null, wf.id);
+        audit(actor, "workflow.webhook_secret", secret ? "set" : "cleared");
+      }
       audit(actor, "workflow.saved", `${b.name ?? wf.name} (v${graph.length}b)`);
       const fresh = q.get("SELECT * FROM workflows WHERE id=?", wf.id);
       return json(res, { ...fresh, graph: graphOf(fresh) });
