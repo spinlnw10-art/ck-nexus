@@ -627,14 +627,15 @@ function paintCanvas() {
       transform: "vars" }[n.type] || meta.name;
     const detail = { agent: cfg.prompt, tool: cfg.url, approval: cfg.ask, condition: cfg.expr,
       notify: cfg.message, publish: cfg.message, delay: "wait " + (cfg.seconds || 2) + "s", trigger: cfg.mode || "manual" }[n.type] || meta.desc;
-    return `<div class="node ${S.sel === n.id ? "sel" : ""} ${st}" data-node="${n.id}" data-type="${n.type}" style="left:${n.x}px;top:${n.y}px">
+    const nx = Number(n.x) || 0, ny = Number(n.y) || 0;
+    return `<div class="node ${S.sel === n.id ? "sel" : ""} ${esc(st)}" data-node="${esc(n.id)}" data-type="${esc(n.type)}" style="left:${nx}px;top:${ny}px">
       <span class="status-dot">${st === "failed" ? "!" : st === "waiting" ? "◷" : "✓"}</span>
       <div class="nhead"><span class="nico">${icon(meta.icon, 13)}</span>
         <div style="min-width:0"><div class="ntitle">${esc(n.label)}</div><div class="nsub">${esc(sub)}</div></div></div>
       <div class="nbody">${esc(String(detail || "").slice(0, 46) || meta.desc)}</div>
       <div class="nfoot">${st ? chip(st) : `<span>${esc(n.type)}</span>`}</div>
-      <span class="port in" data-port="in" data-node="${n.id}"></span>
-      <span class="port out" data-port="out" data-node="${n.id}"></span>
+      <span class="port in" data-port="in" data-node="${esc(n.id)}"></span>
+      <span class="port out" data-port="out" data-node="${esc(n.id)}"></span>
     </div>`;
   }).join("");
   paintEdges();
@@ -659,8 +660,8 @@ function paintEdges(live) {
     if (!a || !b) return "";
     const active = live === e.id || (activeIds.has(e.from) && !doneIds.has(e.to));
     const done = doneIds.has(e.from) && doneIds.has(e.to);
-    return `<path id="edge-${e.id}" class="edge ${active ? "active" : done ? "done" : ""} ${e.when ? "cond" : ""}"
-      d="${edgePath(a, b)}" data-edge="${e.id}" marker-end="url(#arr)"/>`;
+    return `<path id="edge-${esc(e.id)}" class="edge ${active ? "active" : done ? "done" : ""} ${e.when ? "cond" : ""}"
+      d="${edgePath(a, b)}" data-edge="${esc(e.id)}" marker-end="url(#arr)"/>`;
   }).join("") + `<defs><marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M0 0L8 4L0 8z" fill="#3a4757"/></marker></defs>`;
 }

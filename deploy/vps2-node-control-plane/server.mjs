@@ -18,7 +18,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8787);
 // Managed hosts inject PORT and expect a public bind; local runs stay on loopback.
 const HOST = process.env.HOST || (process.env.PORT ? "0.0.0.0" : "127.0.0.1");
-const DEMO_MODE = process.env.CKNEXUS_DEMO !== "0";
+// Demo mode is opt-in only. A public host must never default to the seeded
+// demo owner account, so an unset or unknown value means demo mode is off.
+const DEMO_MODE = process.env.CKNEXUS_DEMO === "1";
 // Shared hosting (Hostinger web/cloud apps) suspends the process between requests,
 // so the in-process scheduler must be off there and driven by an external cron hit.
 const INPROC_SCHEDULER = process.env.CKNEXUS_SCHEDULER !== "0";
@@ -393,6 +395,32 @@ function render(tpl, ctx) {
     return typeof v === "object" ? JSON.stringify(v) : String(v);
   });
 }
+const UNRESOLVED = Symbol("unresolved");
+function operandNumber(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : NaN;
+  if (typeof v !== "string") return NaN;
+  const s = v.trim().replace(/\s+/g, "");
+  const normalized = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) ? s.replace(/,/g, "") : s;
+  if (!/^-?\d+(\.\d+)?$/.test(normalized)) return NaN;
+  return Number(normalized);
+}
+function operandValue(raw, ctx, allowLiteral) {
+  // Literals compare as literals: "78000 > 50000" must be a numeric compare.
+  // On the left side a bare word is a context path; when that path is missing
+  // it stays unresolved so the condition fails closed. On the right side a
+  // bare word that is not a path is the literal the caller wrote ("status == new").
+  const text = String(raw).trim();
+  if (text.includes("{{")) {
+    const rendered = render(text, ctx);
+    return rendered === "" || rendered === undefined ? UNRESOLVED : rendered;
+  }
+  if (/^["'].*["']$/.test(text)) return text.slice(1, -1);
+  if (/^-?\d+(,\d{3})*(\.\d+)?$/.test(text)) return operandNumber(text);
+  if (/^(true|false)$/i.test(text)) return text.toLowerCase() === "true";
+  const v = lookup(ctx, text);
+  if (v !== undefined) return v;
+  return allowLiteral ? text : UNRESOLVED;
+}
 function evalCondition(expr, ctx) {
   // Tiny, safe expression evaluator: no eval(). Supports && || comparisons and contains.
   const ors = String(expr).split("||");
@@ -400,14 +428,16 @@ function evalCondition(expr, ctx) {
     orPart.split("&&").every((part) => {
       const m = part.match(/^\s*(.+?)\s*(>=|<=|==|!=|>|<|contains)\s*(.+?)\s*$/);
       if (!m) {
-        const v = lookup(ctx, String(part).trim());
+        const v = operandValue(part, ctx, false);
+        if (v === UNRESOLVED) return false;
         return !(v === false || v === "false" || v == null || v === 0 || v === "");
       }
-      const left = render(m[1].includes("{{") ? m[1] : "{{" + m[1] + "}}", ctx);
-      let right = render(m[3].includes("{{") ? m[3] : "{{" + m[3] + "}}", ctx);
-      right = String(right).replace(/^["']|["']$/g, "");
-      const ln = Number(left), rn = Number(right);
-      const bothNum = !Number.isNaN(ln) && !Number.isNaN(rn) && left !== "" && right !== "";
+      const left = operandValue(m[1], ctx, false);
+      const rightRaw = operandValue(m[3], ctx, true);
+      if (left === UNRESOLVED || rightRaw === UNRESOLVED) return false;
+      const right = String(rightRaw);
+      const ln = operandNumber(left), rn = operandNumber(right);
+      const bothNum = !Number.isNaN(ln) && !Number.isNaN(rn);
       switch (m[2]) {
         case ">": return bothNum ? ln > rn : String(left) > right;
         case "<": return bothNum ? ln < rn : String(left) < right;
@@ -415,7 +445,7 @@ function evalCondition(expr, ctx) {
         case "<=": return bothNum ? ln <= rn : String(left) <= right;
         case "==": return bothNum ? ln === rn : String(left) === right;
         case "!=": return bothNum ? ln !== rn : String(left) !== right;
-        case "contains": return String(left).toLowerCase().includes(String(right).toLowerCase());
+        case "contains": return String(left).toLowerCase().includes(right.toLowerCase());
         default: return false;
       }
     })
