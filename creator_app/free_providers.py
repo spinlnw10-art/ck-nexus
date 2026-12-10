@@ -118,6 +118,7 @@ class OpenAICompatibleAdapter:
         extra_headers: dict[str, str] | None = None,
         quota_tracker: QuotaTracker | None = None,
         opener: Any | None = None,
+        allow_keyless: bool = False,
     ) -> None:
         self.name = name
         self.base_url = base_url.rstrip("/")
@@ -128,6 +129,7 @@ class OpenAICompatibleAdapter:
         self._extra_headers = extra_headers or {}
         self._quota = quota_tracker
         self._opener = opener
+        self._allow_keyless = allow_keyless
         self.capabilities = ProviderCapabilities(
             features=features,
             models=self._models,
@@ -138,13 +140,13 @@ class OpenAICompatibleAdapter:
 
     def is_available(self) -> bool:
         key = self._get_key()
-        if not key:
+        if not key and not self._allow_keyless:
             return False
         return not (self._quota and self._quota.is_rate_limited(self.name))
 
     async def invoke(self, prompt: str) -> str:
         key = self._get_key()
-        if not key:
+        if not key and not self._allow_keyless:
             raise RuntimeError(f"{self.name}: API key not set in {self.env_key}")
 
         payload = json.dumps(
@@ -158,9 +160,10 @@ class OpenAICompatibleAdapter:
 
         headers = {
             "Content-Type": "application/json",
-            "Authorization": f"Bearer {key}",
             **self._extra_headers,
         }
+        if key:
+            headers["Authorization"] = f"Bearer {key}"
 
         endpoint = f"{self.base_url}/chat/completions"
         _require_safe_provider_url(endpoint)
