@@ -1,0 +1,15 @@
+{
+  "name": "ck-nexus-node-control-plane",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Isolated CK-NEXUS Node.js control-plane service for VPS2",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}
