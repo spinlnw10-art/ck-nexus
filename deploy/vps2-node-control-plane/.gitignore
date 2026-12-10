@@ -1,0 +1,6 @@
+.env
+.env.*
+*.db
+*.db-*
+*.log
+node_modules/
