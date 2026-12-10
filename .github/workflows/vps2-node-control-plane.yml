@@ -1,0 +1,24 @@
+name: VPS2 Node Control Plane
+
+on:
+  pull_request:
+    paths:
+      - "deploy/vps2-node-control-plane/**"
+      - ".github/workflows/vps2-node-control-plane.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deploy/vps2-node-control-plane
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm test
+      - run: node --check server.mjs
