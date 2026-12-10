@@ -292,6 +292,44 @@ def build_provider_router(settings: Settings, broker: CredentialBroker) -> Provi
             )
         )
 
+    # Keyless zero-cost gateways: no account and no card. They answer through an
+    # OpenAI-compatible interface, so they work as a free fallback path when the
+    # primary free tier is out of quota. Order keeps Gemini first.
+    free_only_mode = os.getenv("CKNEXUS_FREE_ONLY", "").strip().lower() in {"1", "true", "yes", "on"}
+    keyless_on = os.getenv("CKNEXUS_KEYLESS_FREE", "1").strip().lower() not in {
+        "0", "false", "no", "off"
+    }
+    if free_only_mode and keyless_on:
+        providers.append(
+            OpenAICompatibleAdapter(
+                name="kilocode",
+                base_url=os.getenv("CKNEXUS_KILO_BASE", "https://api.kilo.ai/api/gateway").strip()
+                or "https://api.kilo.ai/api/gateway",
+                env_key="KILO_API_KEY",
+                model=os.getenv("CKNEXUS_KILO_MODEL", "kilo-auto/free").strip() or "kilo-auto/free",
+                models=("kilo-auto/free",),
+                features=frozenset({"text", "keyless", "free"}),
+                timeout_seconds=max(60, settings.provider_timeout_seconds),
+                extra_headers={"X-Title": "CK-NEXUS"},
+                allow_keyless=True,
+            )
+        )
+        providers.append(
+            OpenAICompatibleAdapter(
+                name="ovhcloud",
+                base_url=os.getenv(
+                    "CKNEXUS_OVH_BASE",
+                    "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+                ).strip(),
+                env_key="OVH_AI_TOKEN",
+                model=os.getenv("CKNEXUS_OVH_MODEL", "gpt-oss-20b").strip() or "gpt-oss-20b",
+                models=("gpt-oss-20b",),
+                features=frozenset({"text", "keyless", "free"}),
+                timeout_seconds=max(60, settings.provider_timeout_seconds),
+                allow_keyless=True,
+            )
+        )
+
     # Keep zero-cost/free providers ahead of Claude. Claude is an opt-in paid
     # fallback only when its protected key is supplied to this service.
     if os.getenv("ANTHROPIC_API_KEY", "").strip():
