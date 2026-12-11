@@ -5,8 +5,8 @@
     {
       "normalization": "none",
       "path": "RELEASE_STATUS.md",
-      "sha256": "58115cea315364ad415a2dd7f45d09fb9e14cf2fd944eb9d4fdd91d361a08f89",
-      "size": 23965
+      "sha256": "a77abe869b172581aeb889cc1e969bfa8eeb11eba41a83c29cdb0db033b7f1b8",
+      "size": 24230
     },
     {
       "normalization": "none",
@@ -72,5 +72,5 @@
   "hash_method": "SHA-256 over canonical JSON of subject, profile_id, branch, base_commit and exact file path/size/SHA-256 list; candidate only; no owner signature",
   "profile_id": "CKNEXUS-CORE-v0.1-demo",
   "subject": "CK-NEXUS PR #373 certification portal and policy-document scope only; exactly 11 listed files; excludes other PR files, full repository and production runtime; unsigned; no release, merge or deployment authorization",
-  "subject_sha256": "8fceab06bbcf4eea82c9cad267ca69efc7696f2bbcfef49b0a03459f7aef713a"
+  "subject_sha256": "5820d808e0c0baeed99ff276893a4d78e7032559d86a910a2f1476ada6a15bcc"
 }
