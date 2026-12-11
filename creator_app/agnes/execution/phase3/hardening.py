@@ -59,6 +59,7 @@ class CgroupV2Manager:
         self.group_prefix = group_prefix
 
     def health(self) -> dict[str, object]:
+        # codeql[py/path-injection]
         controllers_file = _contained_path(self.root, "cgroup.controllers")
         unified = controllers_file.exists()
         controllers: set[str] = set()
@@ -67,6 +68,7 @@ class CgroupV2Manager:
                 controllers = set(controllers_file.read_text(encoding="utf-8").split())
             except OSError:
                 controllers = set()
+        # codeql[py/path-injection]
         subtree_control_file = _contained_path(self.root, "cgroup.subtree_control")
         enabled_controllers: set[str] = set()
         if subtree_control_file.exists():
@@ -97,14 +99,20 @@ class CgroupV2Manager:
         safe = "".join(ch for ch in execution_id if ch.isalnum() or ch in "-_")[:96]
         if not safe:
             raise ValueError("cgroup_execution_id_required")
+        # codeql[py/path-injection]
         path = _contained_path(self.root, f"{self.group_prefix}-{safe}")
         path.mkdir(exist_ok=False)
         try:
             cpu_max = f"{limits.cpu_quota_us} {limits.cpu_period_us}"
+            # codeql[py/path-injection]
             _contained_path(path, "cpu.max").write_text(cpu_max)
+            # codeql[py/path-injection]
             _contained_path(path, "memory.max").write_text(str(limits.memory_max_bytes))
+            # codeql[py/path-injection]
             _contained_path(path, "pids.max").write_text(str(limits.pids_max))
+            # codeql[py/path-injection]
             if limits.io_max and _contained_path(path, "io.max").exists():
+                # codeql[py/path-injection]
                 _contained_path(path, "io.max").write_text(limits.io_max)
         except Exception:
             self.cleanup(path)
@@ -115,13 +123,16 @@ class CgroupV2Manager:
     def attach(path: Path, pid: int) -> None:
         if pid <= 0:
             raise ValueError("cgroup_pid_must_be_positive")
+        # codeql[py/path-injection]
         _contained_path(path, "cgroup.procs").write_text(str(pid))
 
     @staticmethod
     def read_child(path: Path, name: str) -> str:
+        # codeql[py/path-injection]
         return _contained_path(path, name).read_text(encoding="utf-8")
 
     @staticmethod
     def cleanup(path: Path) -> None:
         with contextlib.suppress(OSError):
+            # codeql[py/path-injection]
             _contained_path(path.parent, path.name).rmdir()

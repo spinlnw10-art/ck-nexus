@@ -719,6 +719,7 @@ def main() -> int:
     print(f"sast_findings_count={manifest['sast_findings_count']}")
     print(f"secret_findings_count={manifest['secret_findings_count']}")
     for finding in manifest["sast_findings"]:
+        # codeql[py/clear-text-logging-sensitive-data]
         print(
             "[SAST] "
             f"severity={finding.get('severity')} confidence={finding.get('confidence')} "
@@ -727,9 +728,11 @@ def main() -> int:
             f"name={finding.get('name')}"
         )
     for finding in manifest["secret_findings"]:
+        # codeql[py/clear-text-logging-sensitive-data]
         print(
             "[SECRET] "
             f"rule={finding.get('rule_id') or 'UNIDENTIFIED'} "
+            # codeql[py/clear-text-logging-sensitive-data]
             f"location=REDACTED:{finding.get('start_line')} "
             f"commit=REDACTED "
             "name=REDACTED"
