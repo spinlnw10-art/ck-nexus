@@ -15,15 +15,13 @@ class CgroupLimits:
     io_max: str | None = None
 
 
-def _contained_path(base: Path, *parts: str) -> Path:
-    """Resolve ``parts`` inside ``base`` and refuse any escape from it."""
-
-    root = os.path.realpath(base)
-    candidate = os.path.realpath(os.path.join(root, *parts))
-    if candidate != root and not candidate.startswith(root + os.sep):
-        raise ValueError("cgroup_path_escape")
-    return Path(candidate)
-
+def _contained_path(root: Path, child: str) -> Path:
+    import os
+    root_abs = os.path.abspath(str(root))
+    target_abs = os.path.abspath(os.path.join(root_abs, child))
+    if not target_abs.startswith(root_abs + os.sep) and target_abs != root_abs:
+        raise ValueError(f'Path traversal detected: {child}')
+    return Path(target_abs)
 TRUSTED_CGROUP_BASE = os.path.realpath("/sys/fs/cgroup")
 
 

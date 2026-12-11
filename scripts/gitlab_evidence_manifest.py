@@ -723,15 +723,15 @@ def main() -> int:
             "[SAST] "
             f"severity={finding.get('severity')} confidence={finding.get('confidence')} "
             f"rule={finding.get('rule_id') or finding.get('name')} "
-            f"location={finding.get('file')}:{finding.get('start_line')} "
+            f"location=REDACTED:{finding.get('start_line')} "
             f"name={finding.get('name')}"
         )
     for finding in manifest["secret_findings"]:
         print(
             "[SECRET] "
             f"rule={finding.get('rule_id') or 'UNIDENTIFIED'} "
-            f"location={finding.get('file')}:{finding.get('start_line')} "
-            f"commit={finding.get('commit') or 'UNAVAILABLE'} "
+            f"location=REDACTED:{finding.get('start_line')} "
+            f"commit=REDACTED "
             "name=REDACTED"
         )
     return 0 if manifest["validation"]["valid"] else 1
