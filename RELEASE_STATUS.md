@@ -34,7 +34,7 @@ Decision: **NO-GO FOR PRODUCTION CLAIMS**
 ## Deployment
 
 - No application process is serving users. On `[REDACTED-IP]` ([REDACTED-HOST-A]) the units `caddy`, `nginx`, `cknexus-creator`, `cknexus-dev-status-collector` and `cknexus-qwen-probe` are **inactive**; only `ck-mcp`, its cloudflared tunnel, `ck-opencode` and `fail2ban` are active.
-- `[REDACTED-PATH]` on that host is at `e1cdd42`, 11 commits behind `main`, with 7 uncommitted files.
+- `[REDACTED-PATH]` on that host is at `<commit>`, 11 commits behind `main`, with 7 uncommitted files.
 - `deploy/` (Caddyfile and three systemd units) exists on `main` and has never been started.
 
 ## Required next gates
