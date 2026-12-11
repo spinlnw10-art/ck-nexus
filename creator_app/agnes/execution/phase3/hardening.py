@@ -18,8 +18,8 @@ class CgroupLimits:
 def _contained_path(root: Path, child: str) -> Path:
     if not child or "/" in child or "\\" in child or child in {".", ".."}:
         raise ValueError("cgroup_child_name_invalid")
-    base = os.path.normpath(str(TRUSTED_CGROUP_BASE))
-    target = os.path.normpath(os.path.join(str(root), child))
+    base = TRUSTED_CGROUP_BASE
+    target = os.path.realpath(os.path.join(str(root), child))
     if not target.startswith(base + os.sep):
         raise ValueError("cgroup_path_outside_trusted_base")
     return Path(target)
@@ -79,7 +79,10 @@ class CgroupV2Manager:
                 )
             except OSError:
                 enabled_controllers = set()
-        writable = self.root.is_dir() and os.access(self.root, os.W_OK)
+        root_str = os.path.realpath(str(self.root))
+        writable = False
+        if root_str == TRUSTED_CGROUP_BASE or root_str.startswith(TRUSTED_CGROUP_BASE + os.sep):
+            writable = os.path.isdir(root_str) and os.access(root_str, os.W_OK)
         missing = sorted(self.REQUIRED_CONTROLLERS - controllers)
         missing_enabled = sorted(self.REQUIRED_CONTROLLERS - enabled_controllers)
         return {

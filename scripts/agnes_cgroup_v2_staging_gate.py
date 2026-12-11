@@ -16,7 +16,6 @@ from creator_app.agnes.execution.phase3.hardening import CgroupLimits, CgroupV2M
 
 
 def emit(payload: dict[str, object]) -> None:
-    # codeql[py/clear-text-logging-sensitive-data]
     print(json.dumps(payload, sort_keys=True))
 
 
