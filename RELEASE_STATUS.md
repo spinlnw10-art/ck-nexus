@@ -4,6 +4,8 @@
 
 Decision: **NO-GO FOR PRODUCTION CLAIMS**
 
+> Deployment identifiers are redacted here: IPv4/IPv6 addresses, host names, filesystem paths and the external GitLab project ID become `[REDACTED-…]`. Commit and tree SHAs stay in place so every evidence row remains bound to an exact revision.
+
 ## Current state (measured 2026-12-08)
 
 | Item | Value | Source |
@@ -31,8 +33,8 @@ Decision: **NO-GO FOR PRODUCTION CLAIMS**
 
 ## Deployment
 
-- No application process is serving users. On `146.71.100.54` (somchok-usa4) the units `caddy`, `nginx`, `cknexus-creator`, `cknexus-dev-status-collector` and `cknexus-qwen-probe` are **inactive**; only `ck-mcp`, its cloudflared tunnel, `ck-opencode` and `fail2ban` are active.
-- `/srv/ck-nexus` on that host is at `e1cdd42`, 11 commits behind `main`, with 7 uncommitted files.
+- No application process is serving users. On `[REDACTED-IP]` ([REDACTED-HOST-A]) the units `caddy`, `nginx`, `cknexus-creator`, `cknexus-dev-status-collector` and `cknexus-qwen-probe` are **inactive**; only `ck-mcp`, its cloudflared tunnel, `ck-opencode` and `fail2ban` are active.
+- `[REDACTED-PATH]` on that host is at `e1cdd42`, 11 commits behind `main`, with 7 uncommitted files.
 - `deploy/` (Caddyfile and three systemd units) exists on `main` and has never been started.
 
 ## Required next gates
@@ -54,7 +56,7 @@ The following was accurate when written and is retained unchanged apart from thi
 - **Tests:** the targeted dispatcher/bootstrap suite passed 45 tests on Termux and 45 tests on independent Ubuntu. The independent Ubuntu full suite reported 1,026 passed, 2 skipped, and 15 warnings. These results are tied to the recorded workspace/source state and are not proof for a different release commit.
 - **Quality/security:** Ruff checks, changed-file formatting, `git diff --check`, and the documented Bandit reviewed-finding gate passed for their recorded scopes.
 - **MCP smoke test:** local Streamable HTTP initialize and tools/list returned HTTP 200; 35 tools were listed, including 3 GitLab Duo tools. The Duo status correctly returned `ready=false` and `configured=false` without trusted Core runtime bindings. The smoke-test server was stopped after verification.
-- **Live integration:** no live GitLab Duo dispatch was attempted. The target GitLab project (ID `89471022`) remains empty. Trusted Core identity/approval bindings, broker credential, workflow definitions, and approved privilege IDs remain prerequisites.
+- **Live integration:** no live GitLab Duo dispatch was attempted. The target GitLab project (ID `[REDACTED-GITLAB-PROJECT-ID]`) remains empty. Trusted Core identity/approval bindings, broker credential, workflow definitions, and approved privilege IDs remain prerequisites.
 - **Deployment:** no gate bypass, credential provisioning, merge, or Production deployment was performed. Runtime health of any remote Production service is not asserted by these repository checks.
 
 The detailed historical evidence below is retained for traceability. Older commit-bound results remain historical and must not be interpreted as current release-gate closure.
@@ -109,7 +111,7 @@ Still blocked and unchanged: Q10 independent human review, Q11 live-provider sen
 - Termux local Python test execution was blocked because the Android/aarch64 environment could not build the required `cryptography` package (Rust target unsupported). GitHub CI passed; local Termux test execution is not claimed.
 - The public feedback feature is merged into source only. It has **not** been deployed or exposed as a live beta service.
 - Interactive public beta remains blocked until per-tester authentication, session ownership, and tenant isolation are implemented and independently tested. Do not share the global `CKNEXUS_ACCESS_TOKEN` with testers.
-- The VPS hostname `vps3680569.trouble-free.net` did not resolve from Termux during this verification, so SSH/runtime reachability and service health are **NOT VERIFIED**. No deployment or server mutation was attempted.
+- The VPS hostname `[REDACTED-HOST-B]` did not resolve from Termux during this verification, so SSH/runtime reachability and service health are **NOT VERIFIED**. No deployment or server mutation was attempted.
 - PRs #380 and #381 received approvals from the repository owner's secondary account. These satisfy GitHub's configured approval count but are **not independent third-party audits**.
 
 The sections below are retained as historical evidence and must not be interpreted as closure for the latest candidate.
