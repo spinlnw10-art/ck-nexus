@@ -251,10 +251,6 @@ def secret_findings_log_summary() -> str:
     return "secret_findings_count=REDACTED"
 
 
-def count_findings_for_summary(findings: Sequence[Mapping[str, Any]]) -> int:
-    """Count records without copying or logging any finding content."""
-    return sum(1 for _ in findings)
-
 
 def report_findings(report: dict[str, Any], name: str) -> list[dict[str, Any]]:
     items = report.get("vulnerabilities")
@@ -599,7 +595,7 @@ def build_manifest(
     )
     sast_verdict = "NO_FINDINGS_DETECTED" if not sast_findings else "FINDINGS_PRESENT"
     policy_evaluation = "PASS" if sast_policy_pass else "FAIL"
-    secret_findings_count = count_findings_for_summary(secret_findings)
+    secret_findings_count = len(secret_findings)
     secret_verdict = "FINDINGS_PRESENT" if secret_findings_count else "NO_FINDINGS_DETECTED"
 
     manifest: dict[str, Any] = {

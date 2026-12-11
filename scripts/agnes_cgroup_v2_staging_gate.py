@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +32,9 @@ def safe_log_payload(payload: dict[str, object]) -> dict[str, object]:
         "CKNEXUS_ENVIRONMENT_must_be_staging",
         "delegated_cgroup_v2_unavailable",
     }:
+        safe["reason"] = reason
+    elif isinstance(reason, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", reason):
+        # Exception class names are safe identifiers; paths and values are excluded.
         safe["reason"] = reason
 
     health = payload.get("health")

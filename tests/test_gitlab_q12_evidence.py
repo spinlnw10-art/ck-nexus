@@ -8,7 +8,6 @@ from creator_app.agnes.execution.phase3.hardening import CgroupV2Manager
 from scripts.agnes_cgroup_v2_staging_gate import safe_log_payload
 from scripts.gitlab_evidence_manifest import (
     EvidenceManifestError,
-    count_findings_for_summary,
     junit_is_clean,
     pipeline_provenance,
     secret_findings_log_summary,
@@ -196,14 +195,17 @@ def test_q12_log_payload_redacts_cgroup_root_and_unknown_fields():
     assert "pid" not in sanitized["observed"]
 
 
-def test_secret_findings_summary_count_does_not_emit_finding_values():
-    findings = [
-        {"secret": "PRIVATE_TOKEN_1", "rule_id": "gitleaks"},
-        {"secret": "PRIVATE_TOKEN_2", "rule_id": "gitleaks"},
-    ]
-    count = count_findings_for_summary(findings)
-    assert count == 2
-    assert isinstance(count, int)
-    assert "PRIVATE_TOKEN_1" not in str(count)
-    assert "PRIVATE_TOKEN_2" not in str(count)
+def test_secret_findings_log_summary_redacts_count():
     assert secret_findings_log_summary() == "secret_findings_count=REDACTED"
+
+
+def test_q12_log_payload_preserves_exception_class_reason():
+    sanitized = safe_log_payload({
+        "status": "FAIL",
+        "environment": "staging",
+        "reason": "OSError",
+    })
+    assert sanitized["reason"] == "OSError"
+    assert safe_log_payload({"reason": "/private/path/OSError"}) == {
+        "environment": "REDACTED"
+    }
