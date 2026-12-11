@@ -728,7 +728,7 @@ def main() -> int:
     print(f"sast_verdict={manifest['sast_verdict']}")
     print(f"sast_policy_evaluation={manifest['policy_evaluation']}")
     print(f"sast_findings_count={manifest['sast_findings_count']}")
-    print(secret_findings_log_summary())
+    print("secret_findings_count=REDACTED")
     for finding in manifest["sast_findings"]:
         print(
             "[SAST] "
