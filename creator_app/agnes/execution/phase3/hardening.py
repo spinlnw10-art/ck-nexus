@@ -35,11 +35,37 @@ def _trusted_cgroup_root(*candidates: str | None) -> Path:
         if not candidate:
             continue
         resolved = os.path.realpath(str(candidate))
-        if resolved == TRUSTED_CGROUP_BASE or resolved.startswith(
-            TRUSTED_CGROUP_BASE + os.sep
-        ):
+        if resolved == TRUSTED_CGROUP_BASE:
+            return Path(TRUSTED_CGROUP_BASE)
+        if resolved.startswith(TRUSTED_CGROUP_BASE + os.sep):
             return Path(resolved)
     return Path(TRUSTED_CGROUP_BASE)
+
+
+def _is_delegated_writable(root: Path) -> bool:
+    """True only when root resolves inside the trusted base and is writable."""
+
+    resolved = os.path.realpath(str(root))
+    if resolved == TRUSTED_CGROUP_BASE:
+        target = TRUSTED_CGROUP_BASE
+    elif resolved.startswith(TRUSTED_CGROUP_BASE + os.sep):
+        target = resolved
+    else:
+        return False
+    return os.path.isdir(target) and os.access(target, os.W_OK)
+
+
+def _safe_is_file(path: Path) -> bool:
+    """Path.is_file() that reports False instead of raising on EACCES/EPERM.
+
+    Android/Termux and restricted containers can deny metadata probes under
+    /sys/fs/cgroup; a health check must report unavailable rather than raise.
+    """
+
+    try:
+        return path.is_file()
+    except OSError:
+        return False
 
 
 class CgroupV2Manager:
@@ -63,7 +89,7 @@ class CgroupV2Manager:
 
     def health(self) -> dict[str, object]:
         controllers_file = _contained_path(self.root, "cgroup.controllers")
-        unified = controllers_file.exists()
+        unified = _safe_is_file(controllers_file)
         controllers: set[str] = set()
         if unified:
             try:
@@ -72,17 +98,14 @@ class CgroupV2Manager:
                 controllers = set()
         subtree_control_file = _contained_path(self.root, "cgroup.subtree_control")
         enabled_controllers: set[str] = set()
-        if subtree_control_file.exists():
+        if _safe_is_file(subtree_control_file):
             try:
                 enabled_controllers = set(
                     subtree_control_file.read_text(encoding="utf-8").split()
                 )
             except OSError:
                 enabled_controllers = set()
-        root_str = os.path.realpath(str(self.root))
-        writable = False
-        if root_str == TRUSTED_CGROUP_BASE or root_str.startswith(TRUSTED_CGROUP_BASE + os.sep):
-            writable = os.path.isdir(root_str) and os.access(root_str, os.W_OK)
+        writable = _is_delegated_writable(self.root)
         missing = sorted(self.REQUIRED_CONTROLLERS - controllers)
         missing_enabled = sorted(self.REQUIRED_CONTROLLERS - enabled_controllers)
         return {
