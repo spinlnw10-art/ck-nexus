@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -22,7 +24,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from creator_app.access_guard import enforce_access_token, is_runtime_secret
@@ -44,6 +46,13 @@ from creator_app.credential_vault import build_credential_vault
 from creator_app.dev_team import DevTeamRuntime
 from creator_app.github_app import GitHubAppAuth, GitHubAppAuthError
 from creator_app.github_integration import GitHubIntegration
+from creator_app.global_knowledge.mcp_registry_discovery import (
+    MCPRegistryDiscoveryError,
+    MCPRegistryNotFoundError,
+    get_mcp_registry_server_details,
+    search_mcp_registry,
+)
+from creator_app.global_knowledge.tool_discovery import rank_discovered_functions
 from creator_app.gmail_oauth import GmailOAuthError, GmailOAuthManager
 from creator_app.health import DependencyState, DependencyStatus, evaluate_health
 from creator_app.integrations import GoogleDriveIntegration, SlackIntegration
@@ -54,6 +63,7 @@ from creator_app.observability import (
     StructuredLogger,
     correlation_id,
 )
+from creator_app.plugin_intelligence import build_plugin_catalog
 from creator_app.providers import build_provider_router
 from creator_app.public_feedback import PublicFeedbackRequest, PublicFeedbackStore
 from creator_app.rate_limit import SlidingWindowRateLimiter
@@ -96,6 +106,7 @@ from services.email_gateway.schemas import (
     RoutingResult,
 )
 
+BEARER_PREFIX = "Bearer "
 WEB_DIR = FilePath(__file__).resolve().parent / "web"
 DEFAULT_DEVELOPMENT_STATUS_ROOT = FilePath(__file__).resolve().parents[1]
 SESSION_ID_PATTERN = r"^[A-Za-z0-9_:-]+$"
@@ -157,6 +168,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         credential_broker=credential_broker,
     )
     agnes_skill_file = FilePath(__file__).resolve().parent / "skills" / "agnes" / "SKILL.md"
+    from creator_app.council_authority.runtime_binding import build_omni_context_factory
+
+    omni_context_factory = build_omni_context_factory(
+        runtime_data_dir=resolved_settings.agnes_ledger_path.parent
+    )
     agnes = AgnesNervousSystem(
         skill_file=agnes_skill_file,
         ledger_path=resolved_settings.agnes_ledger_path,
@@ -170,6 +186,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         environment=resolved_settings.environment,
         phase3_redis_url=resolved_settings.agnes_redis_url,
         phase3_cgroup_root=resolved_settings.agnes_cgroup_root,
+        execution_context_factory=omni_context_factory,
     )
     gmail_oauth = GmailOAuthManager(
         credential_broker,
@@ -206,6 +223,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     limiter = SlidingWindowRateLimiter(resolved_settings.rate_limit_per_minute)
     public_feedback_limiter = SlidingWindowRateLimiter(5, window_seconds=60)
+    access_auth_limiter = SlidingWindowRateLimiter(10, window_seconds=60)
     feedback_store = PublicFeedbackStore(
         resolved_settings.database_path.with_name("cknexus_public_feedback.sqlite3")
     )
@@ -275,6 +293,79 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
         return connector_fabric
+
+    def _token_matches(supplied: str | None, expected: str) -> bool:
+        """Compare tokens in constant time, and accept non-ASCII input safely.
+
+        ``hmac.compare_digest`` raises ``TypeError`` for str arguments with non-ASCII
+        characters, so both sides are encoded first and any encoding error is a mismatch.
+        """
+        if not supplied or not expected:
+            return False
+        try:
+            return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+        except (UnicodeError, TypeError):
+            return False
+
+    @app.middleware("http")
+    async def enforce_public_beta_boundary(request: Request, call_next):
+        """Expose only the feedback surface and health probes in staging/production."""
+        if resolved_settings.environment not in {"development", "dev", "test", "testing"}:
+            path = request.url.path
+            public_paths = {
+                "/",
+                "/feedback",
+                "/api/public-feedback",
+                "/health",
+                "/health/live",
+                "/health/ready",
+            }
+            public_static_paths = {
+                "/static/app.js",
+                "/static/styles.css",
+                "/static/feedback.js",
+                "/static/feedback.css",
+            }
+            is_public = path in public_paths or path in public_static_paths
+            if not is_public:
+                expected = resolved_settings.access_token.strip()
+                supplied = ""
+                authorization = request.headers.get("authorization", "")
+                if authorization.startswith("Bearer "):
+                    supplied = authorization.removeprefix("Bearer ").strip()
+                security_headers = {
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "X-Frame-Options": "DENY",
+                    "Referrer-Policy": "no-referrer",
+                }
+                if not expected:
+                    return JSONResponse(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        content={
+                            "error": "ACCESS_CONTROL_NOT_CONFIGURED",
+                            "message": (
+                                "Protected routes are disabled until "
+                                "server authentication is configured."
+                            ),
+                        },
+                        headers=security_headers,
+                    )
+                if not _token_matches(supplied, expected):
+                    client_key = request.client.host if request.client else "unknown"
+                    retry_after = access_auth_limiter.check(client_key)
+                    if retry_after:
+                        return JSONResponse(
+                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            content={"error": "AUTH_RATE_LIMITED"},
+                            headers={**security_headers, "Retry-After": str(retry_after)},
+                        )
+                    return JSONResponse(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        content={"error": "UNAUTHORIZED"},
+                        headers=security_headers,
+                    )
+        return await call_next(request)
 
     @app.middleware("http")
     async def request_observability(request: Request, call_next):
@@ -388,7 +479,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 },
             )
         supplied = (x_ck_nexus_webhook_token or "").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
+        if not _token_matches(supplied, expected):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
@@ -515,7 +606,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                             detail={"error": "ATTACHMENT_TOO_LARGE"},
                         )
                     handle.write(chunk)
-            result = scan_attachment(temp_path)
+            declared = (file.content_type or "").partition(";")[0].strip().casefold()
+            result = scan_attachment(
+                temp_path,
+                declared_mime=(
+                    None
+                    if declared in {"", "application/octet-stream"}
+                    else file.content_type
+                ),
+            )
             return {
                 "safe": result.safe,
                 "status": result.status,
@@ -619,7 +718,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         supplied = ""
         if authorization and authorization.startswith("Bearer "):
             supplied = authorization.removeprefix("Bearer ").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
+        if not _token_matches(supplied, expected):
             raise HTTPException(status_code=401, detail={"error": "UNAUTHORIZED"})
 
     @app.post("/api/public-feedback", status_code=202)
@@ -948,6 +1047,155 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "integrations": integrations,
         }
 
+    @app.get("/api/plugins", dependencies=[Depends(require_access_token)])
+    async def list_installed_plugins() -> dict[str, object]:
+        # Reuse the existing adapter health checks; the catalog never exposes secrets,
+        # endpoint URLs, or raw credential references.
+        integration_payload = await integrations_status(None)
+        statuses = {
+            str(item.get("id")): item
+            for item in integration_payload.get("integrations", [])
+            if isinstance(item, dict)
+        }
+        github = dict(statuses.get("github", {}))
+        github.update(github.get("details", {}))
+        github_app = statuses.get("github-app", {})
+        gmail = statuses.get("gmail", {})
+        slack = statuses.get("slack", {})
+        google_drive = statuses.get("google_drive", {})
+        openai = statuses.get("openai", {})
+        connectors = connector_fabric.registry.list() if connector_fabric is not None else ()
+        return build_plugin_catalog(
+            github=github,
+            slack=slack,
+            google_drive=google_drive,
+            gmail=gmail,
+            github_app=github_app,
+            openai=openai,
+            connectors=connectors,
+            connector_fabric_available=connector_fabric is not None,
+        )
+
+    @app.get("/api/tools/search", dependencies=[Depends(require_access_token)])
+    async def search_discovered_functions(
+        q: Annotated[str, Query(min_length=2, max_length=200)],
+        limit: Annotated[int, Query(ge=1, le=50)] = 30,
+    ) -> dict[str, object]:
+        """Search only tools in schema-verified connector snapshots; never execute."""
+        if connector_fabric is None:
+            return {
+                "available": False,
+                "query": q,
+                "count": 0,
+                "results": [],
+                "message": "Connector Fabric is disabled; no external functions are searchable.",
+                "execution_enabled": False,
+            }
+
+        eligible_states = {
+            "SCHEMA_VERIFIED",
+            "POLICY_APPROVED",
+            "ACTIVE_READ_ONLY",
+            "ACTIVE_WRITE",
+        }
+        discovered: list[dict[str, object]] = []
+        for record in connector_fabric.registry.list():
+            if record.state.value not in eligible_states:
+                continue
+            try:
+                snapshot = connector_fabric.registry.snapshot(record.config.connector_id)
+            except KeyError:
+                continue
+            for tool in snapshot.tools:
+                discovered.append(
+                    {
+                        "connector_id": tool.connector_id,
+                        "name": tool.name,
+                        "logical_name": tool.logical_name,
+                        "description": tool.description,
+                        "risk": tool.risk.value,
+                        "schema_hash": snapshot.schema_hash,
+                        "connector_state": record.state.value,
+                    }
+                )
+
+        results = rank_discovered_functions(q, discovered, limit=limit)
+        return {
+            "available": True,
+            "query": q,
+            "count": len(results),
+            "results": list(results),
+            "execution_enabled": False,
+            "policy": (
+                "Discovery is informational; CK-NEXUS Core authorization is required "
+                "for every execution."
+            ),
+        }
+
+    @app.get(
+        "/api/tools/discovery/mcp-registry",
+        dependencies=[Depends(require_access_token)],
+    )
+    async def discover_public_mcp_servers(
+        q: Annotated[str, Query(min_length=3, max_length=120)],
+        limit: Annotated[int, Query(ge=1, le=50)] = 20,
+        cursor: Annotated[str | None, Query(max_length=512)] = None,
+    ) -> dict[str, object]:
+        """Read-only search of the official MCP Registry; candidates remain untrusted."""
+        try:
+            return await asyncio.to_thread(search_mcp_registry, q, limit, cursor=cursor)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except MCPRegistryDiscoveryError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "error": "MCP_REGISTRY_UNAVAILABLE",
+                    "message": str(exc),
+                },
+            ) from exc
+
+    @app.get(
+        "/api/tools/discovery/mcp-registry/details",
+        dependencies=[Depends(require_access_token)],
+    )
+    async def inspect_public_mcp_server(
+        name: Annotated[str, Query(min_length=3, max_length=260)],
+        version: Annotated[str, Query(min_length=1, max_length=80)] = "latest",
+    ) -> dict[str, object]:
+        """Read sanitized public package metadata; installation and execution stay disabled."""
+        normalized_name = name.strip()
+        if not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}",
+            normalized_name,
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="name must be a namespace/name identifier",
+            )
+        normalized_version = version.strip()
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]{0,79}", normalized_version):
+            raise HTTPException(
+                status_code=422,
+                detail="version contains unsupported characters",
+            )
+        try:
+            return await asyncio.to_thread(
+                get_mcp_registry_server_details, normalized_name, normalized_version
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except MCPRegistryNotFoundError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "MCP_SERVER_NOT_FOUND", "message": str(exc)},
+            ) from exc
+        except MCPRegistryDiscoveryError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"error": "MCP_REGISTRY_UNAVAILABLE", "message": str(exc)},
+            ) from exc
+
     @app.post("/api/integrations/test-all")
     async def integrations_test_all(_: None = Depends(require_access_token)) -> dict[str, object]:
         return await integrations_status(_)
@@ -1017,11 +1265,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/integrations/gmail/oauth/start")
     async def gmail_oauth_start(_: None = Depends(require_access_token)) -> dict[str, object]:
+        if gmail_oauth.status().get("token_persistence") != "encrypted-vault":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": "ENCRYPTED_CREDENTIAL_VAULT_REQUIRED",
+                    "message": "Gmail OAuth requires encrypted credential persistence.",
+                },
+            )
         return {"authorization_url": gmail_oauth.authorization_url()}
 
     @app.get("/api/integrations/gmail/oauth/callback")
-    def gmail_oauth_callback(code: str = Query(...), state: str = Query(...)) -> dict[str, object]:
-        return {"status": "authorized", "gmail": gmail_oauth.exchange_code(code=code, state=state)}
+    def gmail_oauth_callback(
+        code: str | None = Query(default=None),
+        state: str | None = Query(default=None),
+        error: str | None = Query(default=None),
+    ) -> RedirectResponse:
+        if error:
+            return RedirectResponse(url="/workspace?gmail=denied", status_code=303)
+        if not code or not state:
+            return RedirectResponse(url="/workspace?gmail=failed", status_code=303)
+        if gmail_oauth.status().get("token_persistence") != "encrypted-vault":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error": "ENCRYPTED_CREDENTIAL_VAULT_REQUIRED",
+                    "message": "Gmail OAuth requires encrypted credential persistence.",
+                },
+            )
+        gmail_oauth.exchange_code(code=code, state=state)
+        return RedirectResponse(url="/workspace?gmail=connected", status_code=303)
 
     @app.post("/api/integrations/gmail/revoke-local")
     async def gmail_revoke_local(
@@ -1053,7 +1326,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def agnes_execution_status(
         _: None = Depends(require_access_token),
     ) -> dict[str, object]:
-        return agnes.dispatcher.status()
+        result = agnes.dispatcher.status()
+        result["omni_authority"] = {
+            "configured": agnes.execution_context_factory is not None,
+            "mode": (
+                "independent_http"
+                if agnes.execution_context_factory is not None
+                else "not_configured"
+            ),
+        }
+        return result
 
     @app.post("/api/agnes/execute")
     async def agnes_execute(
@@ -1071,6 +1353,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "allowlist_paths": payload.allowlist_paths,
             "granted_capabilities": payload.granted_capabilities,
         }
+        if (payload.executor or skill.executor) == "sandbox":
+            plan_step["tool_id"] = "linux_namespace_sandbox"
+            plan_step["target_id"] = "local_sandbox_workspace"
         result = await agnes.execute_skill(
             plan_step,
             goal=payload.goal,
@@ -1286,7 +1571,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> DevTeamResult:
         if len(payload.prompt) > resolved_settings.max_prompt_chars:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "PROMPT_TOO_LONG", "message": "Development brief is too long."},
             )
         if not resolved_settings.dev_team_enabled:
@@ -1311,7 +1596,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> RunResult:
         if len(payload.prompt) > resolved_settings.max_prompt_chars:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "PROMPT_TOO_LONG", "message": "Creative brief is too long."},
             )
         get_agent_spec(payload.agent_id)
@@ -1431,6 +1716,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/demo", include_in_schema=False)
     async def full_system_demo() -> FileResponse:
         return FileResponse(WEB_DIR / "full-system.html")
+
+    @app.get("/workspace", include_in_schema=False)
+    async def nexus_workspace() -> FileResponse:
+        return FileResponse(WEB_DIR / "workspace.html")
 
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
 

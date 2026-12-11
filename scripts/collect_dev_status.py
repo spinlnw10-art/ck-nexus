@@ -13,7 +13,12 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+try:
+    from scripts._safe_http import safe_urlopen_allowlisted
+except ImportError:
+    from _safe_http import safe_urlopen_allowlisted
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "data/dev_status.json"
@@ -231,10 +236,15 @@ def probe_qwen_daily() -> dict[str, Any]:
                 "status": "error",
             }
         key = os.getenv("DASHSCOPE_API_KEY", "").strip()
-        base = os.getenv(
+        configured_base = os.getenv(
             "DASHSCOPE_BASE_URL",
             "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
         ).rstrip("/")
+        approved_bases = {
+            "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+            "https://dashscope.aliyuncs.com/compatible-mode/v1": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        }
+        base = approved_bases.get(configured_base, "")
         model = os.getenv("QWEN_MODEL", "").strip()
         if not key or not model:
             return failed(
@@ -242,10 +252,8 @@ def probe_qwen_daily() -> dict[str, Any]:
                 RuntimeError("credentials or model not configured; no result cached"),
             )
         parsed = urlparse(base)
-        allowed_host = (
-            parsed.hostname in {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"}
-            or bool(parsed.hostname and parsed.hostname.endswith(".maas.aliyuncs.com"))
-        )
+        allowed_hosts = {"dashscope-intl.aliyuncs.com", "dashscope.aliyuncs.com"}
+        allowed_host = parsed.hostname in allowed_hosts
         if (
             parsed.scheme != "https"
             or not allowed_host
@@ -271,7 +279,7 @@ def probe_qwen_daily() -> dict[str, Any]:
             "Authorization": "Bearer " + key, "Content-Type": "application/json"})
         started = time.monotonic()
         try:
-            with urlopen(req, timeout=15) as response:
+            with safe_urlopen_allowlisted(req, timeout=15, allowed_hosts=allowed_hosts) as response:
                 payload = json.loads(response.read(65536))
                 success = response.status == 200 and bool(payload.get("choices"))
                 result = {"last_success": now() if success else None,
@@ -282,13 +290,9 @@ def probe_qwen_daily() -> dict[str, Any]:
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
             result = {"last_success": None, "last_failure": now(),
                       "detail": type(exc).__name__}
-        state_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp = state_file.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps({"date": today, "result": result, "collected_at": now()}, ensure_ascii=False)
+        _write_owner_only_atomic(
+            state_file, {"date": today, "result": result, "collected_at": now()}
         )
-        os.chmod(tmp, 0o640)
-        os.replace(tmp, state_file)
         if result.get("last_success"):
             return item(result, "authenticated DashScope chat completion (max_tokens=8)")
         return {
@@ -301,20 +305,27 @@ def probe_qwen_daily() -> dict[str, Any]:
         return failed("authenticated Qwen daily probe", exc)
 
 
-def write_atomic(payload: dict[str, Any]) -> None:
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    safe = redact(payload)
-    fd, tmp_name = tempfile.mkstemp(prefix=".dev_status.", suffix=".tmp", dir=OUTPUT.parent)
+def _write_owner_only_atomic(
+    path: Path, payload: dict[str, Any], *, indent: int | None = None
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(safe, stream, ensure_ascii=False, indent=2)
+            json.dump(payload, stream, ensure_ascii=False, indent=indent)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(tmp_name, 0o640)
-        os.replace(tmp_name, OUTPUT)
+            os.fchmod(stream.fileno(), 0o600)
+        os.replace(tmp_name, path)
     finally:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
+
+
+def write_atomic(payload: dict[str, Any]) -> None:
+    _write_owner_only_atomic(OUTPUT, redact(payload), indent=2)
 
 
 if __name__ == "__main__":

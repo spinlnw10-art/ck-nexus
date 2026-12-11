@@ -1,8 +1,52 @@
-# Current engineering snapshot — 2026-11-26
+# Current engineering snapshot — 2026-12-08
 
-**Production decision: NO-GO.** This update records the current GitLab Duo engineering work; it does not supersede the Q10–Q16 release contract or certify a Production candidate.
+**Production decision: NO-GO.** This snapshot records the repository state measured on 2026-12-08 against `main`; it does not supersede the Q10–Q16 release contract or certify a Production candidate.
 
-## Current work
+Decision: **NO-GO FOR PRODUCTION CLAIMS**
+
+## Current state (measured 2026-12-08)
+
+| Item | Value | Source |
+|---|---|---|
+| `main` | `8b27c830812a6d51aae404cbc981ccd7522164cb` — `fix(n8n-intelligence): support SQLite 3.34 timestamp functions (#464)` | branches/main |
+| CI on `main` | `test` success · `preflight` success · CodeQL success · SonarCloud cancelled · `attack-regression` NOT VERIFIED on this commit (pull-request-only trigger) | check-runs |
+| Branch protection | `enforce_admins` true · 1 required review · required checks `test`, `preflight`, `attack-regression` | protection API |
+| Open pull requests | 116 | search API |
+| Open issues | 32 | search API |
+| Merged pull requests (all time) | 101 | search API |
+
+## What changed since the 2026-11-26 snapshot
+
+- **Dispatcher PR #421 — merged** (head `df64b8e6`). The earlier snapshot recorded it as open and blocked on the Copilot review gate (`ACTOR_INELIGIBLE`); that is no longer its state.
+- **Homepage/status PR #422 — merged** (head `c3e56ded`). Also recorded as open previously.
+- **Core bootstrap PR #420 — still open**, head `7dc538cb`, base `main`. It requires a rebase and independent revalidation.
+- **PR #14 — merged 2026-09-15** (head `a55a8d36`). The older instruction retained below ("do not merge PR #14 to `main` until Q10, Q11, Q12 are closed") is historical: the merge already happened. It does not constitute gate closure, and the NO-GO decision stands.
+
+## Consolidation work merged on `main`
+
+- Phase 1 (pack scanner): `creator_app/capability_fabric/packs.py`, `catalog.py`; `packs/axis` 2.4.0 (MIT) and `packs/browser-guard` 0.1.0 (UNLICENSED), both `quarantined: true`, each directory containing only `pack.json`.
+- Phase 3 (clean-room browser policy): `creator_app/connector_fabric/browser_policy.py`, `risk.py`, `tests/test_browser_policy_cleanroom.py` (PR #461).
+- Phase 2 is partial: `capability_fabric/skill_port.py` and `tests/test_skill_port.py` exist; `creator_app/event_bus`, the five department MCPs, the 13 skills and the 20 agents are not on `main`.
+- Phases 4–6 are not started: `govctl` is absent, `channel_fabric` holds only `__init__.py` and `contracts.py`, and all eight source repositories still exist with none archived.
+
+## Deployment
+
+- No application process is serving users. On `146.71.100.54` (somchok-usa4) the units `caddy`, `nginx`, `cknexus-creator`, `cknexus-dev-status-collector` and `cknexus-qwen-probe` are **inactive**; only `ck-mcp`, its cloudflared tunnel, `ck-opencode` and `fail2ban` are active.
+- `/srv/ck-nexus` on that host is at `e1cdd42`, 11 commits behind `main`, with 7 uncommitted files.
+- `deploy/` (Caddyfile and three systemd units) exists on `main` and has never been started.
+
+## Required next gates
+
+1. Rebase/retarget PR #420 on current `main` and verify it independently.
+2. Q10 whole gate: rerun the layered gate on the current candidate (`8b27c830`) and complete independent human review and disposition.
+3. Q11: provide an owner-authorized staging `OPENAI_API_KEY` through Actions secrets or an equivalent secure runner secret, then rerun the exact-subject verifier.
+4. Q12: no self-hosted runner is registered any more (the runners API returns none); register a Linux runner labelled `cknexus-q12` with a writable non-root delegated cgroup v2 boundary.
+5. Q13–Q16: rerun every gate on the frozen candidate; Q16 tag/package stays not eligible until Q10, Q11 and Q12 close.
+6. Deploy: choose the production host and start `caddy` + `cknexus-creator`; nothing is deployed today.
+
+## Previous snapshot — 2026-11-26 (superseded, kept for traceability)
+
+The following was accurate when written and is retained unchanged apart from this heading. Its PR states are superseded by "What changed" above.
 
 - **Homepage/status documentation:** [PR #422](https://github.com/spinlnw10-art/ck-nexus/pull/422) updates the homepage, README, and this release-status snapshot. On latest head `f3fa5bd0638100b9a6354adabc8fe6039c434f6d`, all 3 GitHub Actions workflows, CodeQL, and all 3 language-analysis jobs passed; CodeRabbit was skipped and SonarCloud cancelled. The PR remains open and is blocked by the Copilot review eligibility gate.
 - **Dispatcher:** [PR #421](https://github.com/spinlnw10-art/ck-nexus/pull/421) is open against `main`. Its current head is `86cd16b3c910dc71d19bbdcc954a4cbeae2a619b`. All 7 GitHub Actions workflows passed, including the deleted-files gate; CodeQL is neutral because two configurations were not found (no new alerts reported); all 3 CodeRabbit review threads are resolved. The required Copilot review remains outstanding: the Copilot review API returned HTTP 422 `ACTOR_INELIGIBLE` for both the repository-owner account and a collaborator account with push permission (no eligible Copilot Code Review license or organization policy disables it). The active ruleset has no bypass actors; the gate was not changed.
@@ -12,14 +56,6 @@
 - **MCP smoke test:** local Streamable HTTP initialize and tools/list returned HTTP 200; 35 tools were listed, including 3 GitLab Duo tools. The Duo status correctly returned `ready=false` and `configured=false` without trusted Core runtime bindings. The smoke-test server was stopped after verification.
 - **Live integration:** no live GitLab Duo dispatch was attempted. The target GitLab project (ID `89471022`) remains empty. Trusted Core identity/approval bindings, broker credential, workflow definitions, and approved privilege IDs remain prerequisites.
 - **Deployment:** no gate bypass, credential provisioning, merge, or Production deployment was performed. Runtime health of any remote Production service is not asserted by these repository checks.
-
-## Required next gates
-
-1. Complete the required independent Copilot review on PR #421 and resolve any findings.
-2. Integrate PR #421 only through the repository's required checks and CK-NEXUS Core governance.
-3. Rebase/retarget and independently verify PR #420 against the resulting canonical base.
-4. Configure trusted Core bindings and approved GitLab workflow/privilege definitions through the governed credential and approval mechanisms; then perform an explicitly authorized non-production integration test.
-5. Recompute the exact release subject and close Q10–Q16 on that same candidate before any Production decision.
 
 The detailed historical evidence below is retained for traceability. Older commit-bound results remain historical and must not be interpreted as current release-gate closure.
 
@@ -142,6 +178,11 @@ Unified Control and production hardening are converged on the closure branch but
 | Q16 production image | **NOT_VERIFIED / STALE SUBJECT** | Previous run 31950497111 is historical; rerun required on current subject |
 | Q16 runtime license inventory | **NOT_VERIFIED / STALE SUBJECT** | Previous run 31950497135 is historical; rerun required on current subject |
 | Q16 final merge/tag/package | **NOT ELIGIBLE** | blocked by Q10 whole gate + Q11 + Q12 |
+
+> **Corrections applied 2026-12-08** (measured, not re-litigated):
+> - The Q12 row above says the `cknexus-q12` runner "is registered but OFFLINE". As of 2026-12-08 no self-hosted runner is registered at all (`/actions/runners` returns none). The blocker is unchanged, but the remedy is now "register a runner", not "bring an offline runner up".
+> - The instructions below that PR #14 must remain unmerged (under "Independent verification and release authority" and "Commercial status") are historical: PR #14 was merged on 2026-09-15 (head `a55a8d36`). The merge did not close any gate and the NO-GO decision is unaffected.
+> - Q10 whole-gate evidence still points at commit `22edd1f` (run 41231931695, concluded success on 2026-10-31). That is not the current candidate `8b27c830`.
 
 ## Previous Q10 authority (historical; current request is not rebaselined)
 

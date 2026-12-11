@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +15,8 @@ from creator_app.credential_broker import (
     CredentialId,
     CredentialUnavailable,
 )
+from creator_app.free_providers import GeminiAdapter, OpenAICompatibleAdapter, QuotaTracker
+from creator_app.integration_security import open_trusted_request
 from creator_app.provider_router import (
     ProviderCapabilities,
     ProviderKind,
@@ -173,7 +176,82 @@ class OpenAIProviderAdapter:
         return output
 
 
+class ClaudeProviderAdapter:
+    """Anthropic Messages API adapter; the key is read from the environment only."""
+
+    name = "claude"
+    kind = ProviderKind.CLOUD
+
+    def __init__(
+        self,
+        *,
+        model: str = "claude-sonnet-4-5",
+        timeout_seconds: int = 90,
+        opener: Callable[..., Any] | None = None,
+    ) -> None:
+        self.model = model.strip()
+        self.timeout_seconds = timeout_seconds
+        self._opener = opener
+        self.capabilities = ProviderCapabilities(
+            features=frozenset({"text", "reasoning", "coding"}),
+            models=(self.model,) if self.model else (),
+        )
+
+    def is_available(self) -> bool:
+        return bool(self.model) and bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
+
+    async def invoke(self, prompt: str) -> str:
+        key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        if not key or not self.model:
+            raise RuntimeError("Claude provider is not configured.")
+        payload = json.dumps(
+            {
+                "model": self.model,
+                "max_tokens": 1024,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+        ).encode("utf-8")
+        request = Request(
+            "https://api.anthropic.com/v1/messages",
+            data=payload,
+            method="POST",
+            headers={
+                "content-type": "application/json",
+                "x-api-key": key,
+                "anthropic-version": "2023-06-01",
+            },
+        )
+
+        def _call() -> str:
+            if self._opener is None:
+                response_context = open_trusted_request(
+                    request,
+                    trusted_hosts={"api.anthropic.com"},
+                    timeout=self.timeout_seconds,
+                )
+            else:
+                response_context = self._opener(request, timeout=self.timeout_seconds)
+            with response_context as response:
+                body = json.loads(response.read().decode("utf-8"))
+            output = "\n".join(
+                str(block.get("text", ""))
+                for block in body.get("content", [])
+                if block.get("type") == "text"
+            ).strip()
+            if not output:
+                raise RuntimeError("Claude response did not contain text.")
+            return output
+
+        return await asyncio.to_thread(_call)
+
+
 def build_provider_router(settings: Settings, broker: CredentialBroker) -> ProviderRouter:
+    """Build a cost-guarded router; no hosted provider is enabled by default.
+
+    Gemini, Groq, OpenAI and Claude can incur usage charges depending on the account.
+    Every hosted provider therefore requires both explicit paid-routing opt-ins, and
+    a provider without a key is skipped. Mistral is never selected automatically.
+    """
     providers = []
     if settings.mock_ai:
         providers.append(MockProviderAdapter())
@@ -188,19 +266,77 @@ def build_provider_router(settings: Settings, broker: CredentialBroker) -> Provi
                 num_predict=settings.ollama_num_predict,
             )
         )
-    providers.append(
-        OpenAIProviderAdapter(
-            broker,
-            model=settings.openai_model,
-            timeout_seconds=settings.provider_timeout_seconds,
+
+    quota_tracker = QuotaTracker()
+    paid_provider_names: list[str] = []
+    # API keys do not prove a provider account has free quota. Fail closed:
+    # every hosted provider is disabled unless both paid opt-ins are explicit.
+    allow_paid = os.getenv("CKNEXUS_PROVIDER_ALLOW_PAID", "false").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+    if (
+        os.environ.get("GEMINI_API_KEY", "").strip()
+        and allow_paid
+        and settings.provider_allow_cloud
+    ):
+        providers.append(
+            GeminiAdapter(
+                model=os.getenv("CKNEXUS_GEMINI_MODEL", "gemini-2.5-flash"),
+                timeout_seconds=min(settings.provider_timeout_seconds, 30),
+                quota_tracker=quota_tracker,
+            )
         )
-    )
+        paid_provider_names.append("gemini")
+    if (
+        os.environ.get("GROQ_API_KEY", "").strip()
+        and allow_paid
+        and settings.provider_allow_cloud
+    ):
+        providers.append(
+            OpenAICompatibleAdapter(
+                name="groq",
+                base_url="https://api.groq.com/openai/v1",
+                env_key="GROQ_API_KEY",
+                model=os.getenv("CKNEXUS_GROQ_MODEL", "openai/gpt-oss-20b"),
+                timeout_seconds=min(settings.provider_timeout_seconds, 20),
+                quota_tracker=quota_tracker,
+            )
+        )
+        paid_provider_names.append("groq")
+
+    if allow_paid and settings.provider_allow_cloud:
+        providers.append(
+            OpenAIProviderAdapter(
+                broker,
+                model=settings.openai_model,
+                timeout_seconds=settings.provider_timeout_seconds,
+            )
+        )
+        paid_provider_names.append("openai")
+
+    # Claude is registered last so it never takes traffic that an earlier paid
+    # provider already serves. It needs the two paid opt-ins and its own key.
+    if (
+        os.environ.get("ANTHROPIC_API_KEY", "").strip()
+        and allow_paid
+        and settings.provider_allow_cloud
+    ):
+        providers.append(
+            ClaudeProviderAdapter(
+                model=os.getenv("CKNEXUS_CLAUDE_MODEL", "claude-sonnet-4-5"),
+                timeout_seconds=settings.provider_timeout_seconds,
+            )
+        )
+        paid_provider_names.append("claude")
+
+    # No hosted route is reachable unless both paid opt-ins admitted it.
+    allow_cloud = bool(paid_provider_names)
     return ProviderRouter(
         providers,
         policy=ProviderRouterPolicy(
             local_first=settings.provider_local_first,
-            allow_cloud=settings.provider_allow_cloud,
-            max_attempts=settings.provider_max_attempts,
+            allow_cloud=allow_cloud,
+            max_attempts=min(8, max(1, settings.provider_max_attempts)),
             failure_threshold=settings.provider_failure_threshold,
             circuit_cooldown_seconds=settings.provider_circuit_cooldown_seconds,
         ),
