@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import codecs
 import hashlib
+import lzma
+import math
+import re
+import stat
 import unicodedata
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -172,14 +177,20 @@ def _zip_policy(
     require_ooxml: bool = False,
     required_entries: set[str] | None = None,
 ) -> tuple[bool, str]:
-    """Validate archive structure and bomb limits for every zip-based type.
+    """Validate ZIP containers without extracting members to the filesystem.
 
-    ``.docx``/``.xlsx`` are zip containers, so they take the same limits as
-    ``.zip``; otherwise a bomb only has to be renamed to an Office extension to
+    ``.docx``/``.xlsx`` are zip containers, so they take the same bounded policy
+    as ``.zip``; otherwise a bomb only has to be renamed to an Office extension to
     bypass the ratio check. OOXML parts must also carry ``[Content_Types].xml``.
-    Nested archives are rejected rather than inspected because their own
-    compression ratio is invisible to this outer check.
+    Member contents are streamed to validate CRC/decompression behavior while
+    enforcing declared and observed output budgets. Nested archives are rejected
+    rather than inspected because their own compression ratio is invisible to
+    this outer check.
     """
+    if max_entries < 0 or max_uncompressed_bytes < 0:
+        return False, "zip_invalid_policy_limit"
+    if not math.isfinite(max_ratio) or max_ratio <= 0:
+        return False, "zip_invalid_policy_limit"
     try:
         with zipfile.ZipFile(path) as archive:
             infos = archive.infolist()
@@ -188,38 +199,84 @@ def _zip_policy(
             names = {info.filename for info in infos}
             total_compressed = 0
             total_uncompressed = 0
+            seen_names: set[str] = set()
             for info in infos:
-                normalized_name = info.filename.replace(chr(92), "/")
-                name = Path(normalized_name)
+                # ZipInfo.filename is truncated at the first NUL by Python.
+                # Validate the original central-directory name to prevent
+                # path data after NUL from bypassing traversal checks.
+                filename = getattr(info, "orig_filename", info.filename)
+                normalized = filename.replace("\\", "/")
+                parts = normalized.split("/")
                 if (
-                    normalized_name.startswith("/")
-                    or name.is_absolute()
-                    or ".." in name.parts
+                    not filename
+                    or "\x00" in filename
+                    or filename.startswith(("/", "\\"))
+                    or re.match(r"^[A-Za-z]:", filename)
+                    or ".." in parts
+                    or "." in parts
+                    or "\\" in filename
                 ):
                     return False, "zip_path_traversal"
-                if info.flag_bits & 0x1:
-                    return False, "encrypted_zip_entry"
-                total_compressed += max(1, info.compress_size)
+
+                name_key = normalized.rstrip("/").casefold()
+                if name_key in seen_names:
+                    return False, "zip_duplicate_entry"
+                seen_names.add(name_key)
+
+                unix_mode = info.external_attr >> 16
+                if stat.S_ISLNK(unix_mode):
+                    return False, "zip_symlink_entry"
+                if info.flag_bits & 0x41:
+                    return False, "zip_encrypted_entry"
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    return False, "zip_unsupported_compression"
+                if info.file_size < 0 or info.compress_size < 0:
+                    return False, "invalid_zip"
+
+                total_compressed += info.compress_size
                 total_uncompressed += info.file_size
                 if total_uncompressed > max_uncompressed_bytes:
                     return False, "zip_uncompressed_limit"
-                if not info.is_dir() and info.file_size > 0:
-                    try:
-                        with archive.open(info) as handle:
-                            member_head = handle.read(4)
-                    except (OSError, RuntimeError, NotImplementedError, zipfile.BadZipFile):
-                        return False, "zip_member_unreadable"
-                    if member_head.startswith(_ZIP_MAGIC):
-                        return False, "zip_nested_archive"
+                if info.file_size / max(1, info.compress_size) > max_ratio:
+                    return False, "zip_compression_ratio"
+
             if total_uncompressed / max(1, total_compressed) > max_ratio:
                 return False, "zip_compression_ratio"
+
+            observed_uncompressed = 0
+            for info in infos:
+                if info.is_dir():
+                    continue
+                member_bytes = 0
+                with archive.open(info, "r") as member:
+                    first = member.read(4)
+                    member_bytes += len(first)
+                    observed_uncompressed += len(first)
+                    if first.startswith(_ZIP_MAGIC):
+                        return False, "zip_nested_archive"
+                    while chunk := member.read(64 * 1024):
+                        member_bytes += len(chunk)
+                        observed_uncompressed += len(chunk)
+                        if observed_uncompressed > max_uncompressed_bytes:
+                            return False, "zip_uncompressed_limit"
+                if member_bytes != info.file_size:
+                    return False, "invalid_zip"
+            # Checks kept from main: the PR's loop does not replace these.
             if required_entries and not required_entries.issubset(names):
                 return False, "invalid_office_package"
             if require_ooxml and _OOXML_MARKER not in names:
                 return False, "zip_missing_ooxml_marker"
             if any(name.casefold().endswith("vbaproject.bin") for name in names):
                 return False, "office_macro_payload"
-    except zipfile.BadZipFile:
+    except (
+        zipfile.BadZipFile,
+        zipfile.LargeZipFile,
+        RuntimeError,
+        NotImplementedError,
+        EOFError,
+        zlib.error,
+        lzma.LZMAError,
+    ):
         return False, "invalid_zip"
     return True, "zip_safe"
 
