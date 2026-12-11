@@ -246,6 +246,11 @@ def evaluate_sast_policy(
     }
 
 
+def secret_findings_log_summary() -> str:
+    """Return a fixed safe log value; never expose secret-derived counts."""
+    return "secret_findings_count=REDACTED"
+
+
 def count_findings_for_summary(findings: Sequence[Mapping[str, Any]]) -> int:
     """Count records without copying or logging any finding content."""
     return sum(1 for _ in findings)
@@ -723,7 +728,7 @@ def main() -> int:
     print(f"sast_verdict={manifest['sast_verdict']}")
     print(f"sast_policy_evaluation={manifest['policy_evaluation']}")
     print(f"sast_findings_count={manifest['sast_findings_count']}")
-    print(f"secret_findings_count={manifest['secret_findings_count']}")
+    print(secret_findings_log_summary())
     for finding in manifest["sast_findings"]:
         print(
             "[SAST] "

@@ -11,6 +11,7 @@ from scripts.gitlab_evidence_manifest import (
     count_findings_for_summary,
     junit_is_clean,
     pipeline_provenance,
+    secret_findings_log_summary,
     validate_q12_gate,
 )
 
@@ -205,3 +206,4 @@ def test_secret_findings_summary_count_does_not_emit_finding_values():
     assert isinstance(count, int)
     assert "PRIVATE_TOKEN_1" not in str(count)
     assert "PRIVATE_TOKEN_2" not in str(count)
+    assert secret_findings_log_summary() == "secret_findings_count=REDACTED"
