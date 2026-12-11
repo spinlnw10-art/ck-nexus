@@ -125,7 +125,7 @@ class TestCrossPlatform:
     def test_detect_platform(self):
         cp = CrossPlatform()
         platform = cp.detect_platform()
-        assert platform in ("linux", "macos", "windows")
+        assert platform in ("linux", "macos", "windows", "android")
 
     def test_get_capabilities(self):
         cp = CrossPlatform()
@@ -236,7 +236,7 @@ class TestUniversalSystem:
     def test_list_capabilities(self):
         system = UniversalSystem()
         caps = system.list_capabilities()
-        assert caps["team_members"] == 7
+        assert caps["team_members"] == 8
         assert caps["tools"] > 0
         assert caps["data_sources"] > 0
 

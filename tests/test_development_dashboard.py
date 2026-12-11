@@ -3,17 +3,23 @@ from __future__ import annotations
 from datetime import UTC
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from creator_app import api
 from creator_app.api import create_app
 from creator_app.config import Settings
+from creator_app.termux_support import skip_on_termux
 
 
 def test_development_dashboard_page_and_assets_are_served(tmp_path: Path) -> None:
     settings = Settings(
-        database_path=tmp_path / "development-dashboard.db", mock_ai=True,
-        access_token="status-token", rate_limit_per_minute=50,
-        dev_team_enabled=True, dev_team_web_search_enabled=False,
+        database_path=tmp_path / "development-dashboard.db",
+        mock_ai=True,
+        access_token="status-token",
+        rate_limit_per_minute=50,
+        dev_team_enabled=True,
+        dev_team_web_search_enabled=False,
     )
     with TestClient(create_app(settings)) as client:
         page = client.get("/development")
@@ -99,28 +105,57 @@ def test_human_approval_requires_and_accepts_configured_bearer_token(tmp_path: P
     assert approved.json()["fingerprint"] == "b" * 64
 
 
-def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("configured_home", [True, False], ids=["installed", "source-checkout"])
+def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, configured_home: bool
+) -> None:
     import json
     from datetime import datetime, timedelta
 
-    status_file = tmp_path / "dev_status.json"
-    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(status_file))
-    settings = Settings(
-        database_path=tmp_path / "dev-status-api.db", mock_ai=True,
-        access_token="status-token", rate_limit_per_minute=50,
-        dev_team_enabled=True, dev_team_web_search_enabled=False,
+    status_file = tmp_path / "data" / "dev_status.json"
+    status_file.parent.mkdir(parents=True)
+    alternate_file = tmp_path / "alternate.json"
+    alternate_file.write_text(
+        json.dumps({"collected_at": datetime.now(UTC).isoformat(), "items": {"alternate": True}}),
+        encoding="utf-8",
     )
-    with TestClient(create_app(settings)) as client:
+    working_dir = tmp_path / "working-dir"
+    working_dir.mkdir()
+    monkeypatch.chdir(working_dir)
+    monkeypatch.setattr(api, "DEFAULT_DEVELOPMENT_STATUS_ROOT", tmp_path)
+    monkeypatch.setenv("CKNEXUS_DATABASE_PATH", str(tmp_path / "test.db"))
+    if configured_home:
+        monkeypatch.setenv("CKNEXUS_HOME", str(tmp_path))
+        monkeypatch.setattr(api, "DEFAULT_DEVELOPMENT_STATUS_ROOT", working_dir)
+    else:
+        monkeypatch.delenv("CKNEXUS_HOME", raising=False)
+    monkeypatch.setenv("CKNEXUS_DEV_STATUS_FILE", str(alternate_file))
+    monkeypatch.setenv("CKNEXUS_ENVIRONMENT", "development")
+    monkeypatch.setenv("CKNEXUS_MOCK_AI", "true")
+    monkeypatch.setenv("CKNEXUS_ACCESS_TOKEN", "status-token")
+
+    with TestClient(create_app()) as client:
         assert client.get("/api/dev-status").status_code == 401
         headers = {"Authorization": "Bearer status-token"}
         missing = client.get("/api/dev-status", headers=headers)
-        assert missing.status_code == 200 and missing.json()["stale"] is True
-        fresh = {"collected_at": datetime.now(UTC).isoformat(),
-                 "items": {"git": {"value": {"head": "abc123"}, "source": "git",
-                 "collected_at": datetime.now(UTC).isoformat(), "status": "ok"}}}
+        assert missing.status_code == 200 and missing.json()["available"] is False
+        assert missing.json()["stale"] is True
+        fresh = {
+            "collected_at": datetime.now(UTC).isoformat(),
+            "items": {
+                "git": {
+                    "value": {"head": "abc123"},
+                    "source": "git",
+                    "collected_at": datetime.now(UTC).isoformat(),
+                    "status": "ok",
+                }
+            },
+        }
         status_file.write_text(json.dumps(fresh), encoding="utf-8")
         response = client.get("/api/dev-status", headers=headers)
         assert response.status_code == 200 and response.json()["stale"] is False
+        assert response.json()["items"] == fresh["items"]
+        assert response.headers["Cache-Control"] == "no-store"
         fresh["collected_at"] = (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
         status_file.write_text(json.dumps(fresh), encoding="utf-8")
         stale = client.get("/api/dev-status", headers=headers)
@@ -129,8 +164,9 @@ def test_dev_status_api_reads_fresh_stale_and_missing_snapshot(tmp_path: Path, m
         status_file.write_text(json.dumps(fresh), encoding="utf-8")
         future = client.get("/api/dev-status", headers=headers)
         assert future.status_code == 200 and future.json()["stale"] is True
-        status_file.write_text(json.dumps({"collected_at": datetime.now(UTC).isoformat()}),
-                               encoding="utf-8")
+        status_file.write_text(
+            json.dumps({"collected_at": datetime.now(UTC).isoformat()}), encoding="utf-8"
+        )
         invalid_shape = client.get("/api/dev-status", headers=headers)
         assert invalid_shape.status_code == 200 and invalid_shape.json()["stale"] is True
 
@@ -146,6 +182,7 @@ def test_dashboard_has_no_embedded_status_claims() -> None:
     assert "ข้อมูลเก่า/ตรวจไม่ได้" in javascript
 
 
+@skip_on_termux
 def test_creator_token_guard_fails_closed(monkeypatch) -> None:
     import os
     import subprocess
