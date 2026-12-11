@@ -7,12 +7,15 @@ Supports Claude/Anthropic, OpenAI, Groq, Gemini, and more.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderTier(StrEnum):
@@ -87,13 +90,13 @@ PROVIDERS: list[ProviderEndpoint] = [
         slug="groq",
         base_url="https://api.groq.com/openai/v1",
         env_key="GROQ_API_KEY",
-        tier=ProviderTier.FREE,
+        tier=ProviderTier.FREEMIUM,
         validate_url="https://api.groq.com/openai/v1/models",
         models_url="https://api.groq.com/openai/v1/models",
-        free_models=("llama-3.3-70b-versatile", "llama-3.1-8b-instant", "mixtral-8x7b-32768"),
+        free_models=("openai/gpt-oss-20b", "openai/gpt-oss-120b"),
         signup_url="https://console.groq.com/keys",
         docs_url="https://console.groq.com/docs",
-        description="Lightning-fast inference, generous free tier",
+        description="Free-tier access may be available; account pricing and quota vary",
         icon="⚡",
     ),
     # ── Google Gemini ──
@@ -102,15 +105,16 @@ PROVIDERS: list[ProviderEndpoint] = [
         slug="gemini",
         base_url="https://generativelanguage.googleapis.com/v1beta",
         env_key="GEMINI_API_KEY",
-        tier=ProviderTier.FREE,
+        tier=ProviderTier.FREEMIUM,
         validate_url="https://generativelanguage.googleapis.com/v1beta/models",
         models_url="https://generativelanguage.googleapis.com/v1beta/models",
         free_models=("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro"),
         signup_url="https://aistudio.google.com/apikey",
         docs_url="https://ai.google.dev/docs",
-        description="Google's latest models, free tier",
+        description="Free-tier access may be available; project billing and quota vary",
         icon="💎",
-        header_format="Bearer {key}",
+        header_key="x-goog-api-key",
+        header_format="{key}",
     ),
     # ── DeepSeek ──
     ProviderEndpoint(
@@ -358,12 +362,13 @@ def _validate_anthropic(key: str) -> dict[str, Any]:
                 }
             return {"valid": False, "error": f"HTTP {resp.status}"}
     except Exception as e:
+        logger.warning("provider validation failed: %s", type(e).__name__)
         err = str(e)
         if "401" in err or "authentication" in err.lower():
             return {"valid": False, "error": "Invalid API key"}
         if "429" in err or "rate" in err.lower():
             return {"valid": True, "error": "Rate limited (key is valid)"}
-        return {"valid": False, "error": err[:100]}
+        return {"valid": False, "error": "Provider validation failed"}
 
 
 def _validate_generic(
@@ -386,12 +391,13 @@ def _validate_generic(
                 return {"valid": True, "models": models}
             return {"valid": False, "error": f"HTTP {resp.status}"}
     except Exception as e:
+        logger.warning("provider validation failed: %s", type(e).__name__)
         err = str(e)
         if "401" in err or "403" in err or "unauthorized" in err.lower():
             return {"valid": False, "error": "Invalid API key"}
         if "429" in err:
             return {"valid": True, "error": "Rate limited (key is valid)"}
-        return {"valid": False, "error": err[:100]}
+        return {"valid": False, "error": "Provider validation failed"}
 
 
 def validate_provider(slug: str) -> dict[str, Any]:
