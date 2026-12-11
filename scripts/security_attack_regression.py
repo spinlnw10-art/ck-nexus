@@ -328,10 +328,12 @@ def main() -> int:
     )
 
     valid_docx = _scan_archive_bytes(
-        "document.docx", _archive_bytes([("word/document.xml", b"<doc/>")])
+        "document.docx",
+        _archive_bytes([("[Content_Types].xml", b"<Types/>"), ("word/document.xml", b"<doc/>")]),
     )
     valid_xlsx = _scan_archive_bytes(
-        "workbook.xlsx", _archive_bytes([("xl/workbook.xml", b"<workbook/>")])
+        "workbook.xlsx",
+        _archive_bytes([("[Content_Types].xml", b"<Types/>"), ("xl/workbook.xml", b"<workbook/>")]),
     )
     too_many_entries = _scan_archive_bytes(
         "many.docx", _archive_bytes([("one.xml", b"1"), ("two.xml", b"2")]),
