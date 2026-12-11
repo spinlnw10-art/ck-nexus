@@ -167,6 +167,14 @@ python3 scripts/release_check.py
 
 Then follow the complete [Release Checklist](docs/RELEASE_CHECKLIST.md). A successful command is one piece of evidence, not a substitute for the full release decision.
 
+## Release and operational status
+
+Release readiness, gate status and CI results are recorded in dated snapshots in [RELEASE_STATUS.md](RELEASE_STATUS.md). Treat the newest section as provisional until you check it against the current commit: older sections were accurate when written and are kept as history, so they can contradict the latest one. This README keeps no dated copy of its own, because a second copy goes stale as soon as either document changes.
+
+The decision is unchanged: **NO-GO for production claims** until Q10–Q16 are closed with current, exact-subject evidence. A local test run, a historical gate report, or a passing pull-request check is not a substitute for that decision.
+
+If GitHub Actions stops running because of an account or organization billing lock, the owner must clear it in **Settings → Billing & licensing** before any workflow is retried. Deleting caches or artifacts does not unlock a locked account.
+
 ## Engineering records
 
 Implementation phases and historical milestones (including R-series and Agnes Execution Kernel phases) are documented as engineering records under [docs/](docs/). They describe the evolution and validation of individual capabilities; they are not separate products, runtime entry points, or independent Production certifications.
