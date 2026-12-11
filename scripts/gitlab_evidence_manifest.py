@@ -246,6 +246,11 @@ def evaluate_sast_policy(
     }
 
 
+def count_findings_for_summary(findings: Sequence[Mapping[str, Any]]) -> int:
+    """Count records without copying or logging any finding content."""
+    return sum(1 for _ in findings)
+
+
 def report_findings(report: dict[str, Any], name: str) -> list[dict[str, Any]]:
     items = report.get("vulnerabilities")
     if not isinstance(items, list):
@@ -589,7 +594,8 @@ def build_manifest(
     )
     sast_verdict = "NO_FINDINGS_DETECTED" if not sast_findings else "FINDINGS_PRESENT"
     policy_evaluation = "PASS" if sast_policy_pass else "FAIL"
-    secret_verdict = "FINDINGS_PRESENT" if secret_findings else "NO_FINDINGS_DETECTED"
+    secret_findings_count = count_findings_for_summary(secret_findings)
+    secret_verdict = "FINDINGS_PRESENT" if secret_findings_count else "NO_FINDINGS_DETECTED"
 
     manifest: dict[str, Any] = {
         "schema_version": 1,
@@ -632,7 +638,7 @@ def build_manifest(
             **q12_gate,
         },
         "secret_findings": secret_findings,
-        "secret_findings_count": len(secret_findings),
+        "secret_findings_count": secret_findings_count,
         "secret_verdict": secret_verdict,
         "historical_evidence": {
             "path": HISTORICAL_INDEX_PATH,
@@ -661,7 +667,7 @@ def build_manifest(
             "junit_has_executed_tests": junit_executed_tests > 0,
             "junit_clean": junit_clean,
             "secret_clean": secret_clean,
-            "secret_findings_count": len(secret_findings),
+            "secret_findings_count": secret_findings_count,
             "sast_policy_evaluated": sast_policy_result["evaluated"],
             "sast_policy_pass": sast_policy_pass,
             "sast_findings_count": len(sast_findings),

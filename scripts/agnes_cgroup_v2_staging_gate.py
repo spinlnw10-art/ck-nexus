@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -15,8 +16,67 @@ if str(ROOT) not in sys.path:
 from creator_app.agnes.execution.phase3.hardening import CgroupLimits, CgroupV2Manager  # noqa: E402
 
 
+def safe_log_payload(payload: dict[str, object]) -> dict[str, object]:
+    """Allowlist diagnostic fields and redact the delegated cgroup path."""
+    safe: dict[str, object] = {}
+    status = payload.get("status")
+    if status in {"PASS", "FAIL", "BLOCKED"}:
+        safe["status"] = status
+
+    environment = payload.get("environment")
+    safe["environment"] = "staging" if environment == "staging" else "REDACTED"
+
+    reason = payload.get("reason")
+    if reason in {
+        "CKNEXUS_ENVIRONMENT_must_be_staging",
+        "delegated_cgroup_v2_unavailable",
+    }:
+        safe["reason"] = reason
+
+    health = payload.get("health")
+    if isinstance(health, dict):
+        safe_health: dict[str, object] = {}
+        for key in ("unified_v2", "delegated_writable", "ready"):
+            value = health.get(key)
+            if isinstance(value, bool):
+                safe_health[key] = value
+        allowed_controllers = {"cpu", "memory", "pids"}
+        for key in (
+            "controllers",
+            "enabled_controllers",
+            "required_controllers",
+            "missing_controllers",
+            "missing_enabled_controllers",
+        ):
+            value = health.get(key)
+            if isinstance(value, list) and all(isinstance(item, str) for item in value):
+                safe_health[key] = sorted(set(value) & allowed_controllers)
+        root = health.get("root")
+        if isinstance(root, str) and root:
+            safe_health["root"] = "sha256:" + hashlib.sha256(root.encode("utf-8")).hexdigest()
+        safe["health"] = safe_health
+
+    observed = payload.get("observed")
+    if isinstance(observed, dict):
+        safe_observed: dict[str, object] = {}
+        cpu_max = observed.get("cpu.max")
+        if isinstance(cpu_max, str):
+            parts = cpu_max.split()
+            if len(parts) == 2 and all(part == "max" or part.isdecimal() for part in parts):
+                safe_observed["cpu.max"] = " ".join(parts)
+        for key in ("memory.max", "pids.max"):
+            value = observed.get(key)
+            if isinstance(value, str) and (value == "max" or value.isdecimal()):
+                safe_observed[key] = value
+        attached = observed.get("pid_attached")
+        if isinstance(attached, bool):
+            safe_observed["pid_attached"] = attached
+        safe["observed"] = safe_observed
+    return safe
+
+
 def emit(payload: dict[str, object]) -> None:
-    print(json.dumps(payload, sort_keys=True))
+    print(json.dumps(safe_log_payload(payload), sort_keys=True))
 
 
 def main() -> int:

@@ -5,8 +5,10 @@ from copy import deepcopy
 import pytest
 
 from creator_app.agnes.execution.phase3.hardening import CgroupV2Manager
+from scripts.agnes_cgroup_v2_staging_gate import safe_log_payload
 from scripts.gitlab_evidence_manifest import (
     EvidenceManifestError,
+    count_findings_for_summary,
     junit_is_clean,
     pipeline_provenance,
     validate_q12_gate,
@@ -153,3 +155,53 @@ def test_merged_result_requires_explicit_source_branch_sha():
         pipeline_provenance(
             env, commit_sha="merge-sha", git_runner=lambda *args: "tree-sha"
         )
+
+
+def test_q12_log_payload_redacts_cgroup_root_and_unknown_fields():
+    payload = {
+        "status": "PASS",
+        "environment": "staging",
+        "health": {
+            "unified_v2": True,
+            "delegated_writable": True,
+            "ready": True,
+            "controllers": ["cpu", "memory", "pids", "private-controller-name"],
+            "root": "/sys/fs/cgroup/private-delegated-path",
+            "sensitive_extra": "PRIVATE_VALUE",
+        },
+        "observed": {
+            "cpu.max": "20000 100000",
+            "memory.max": "67108864",
+            "pids.max": "16",
+            "pid_attached": True,
+            "pid": 424242,
+        },
+        "unexpected": "PRIVATE_VALUE",
+    }
+
+    sanitized = safe_log_payload(payload)
+    serialized = __import__("json").dumps(sanitized)
+    assert "private-delegated-path" not in serialized
+    assert "PRIVATE_VALUE" not in serialized
+    assert "424242" not in serialized
+    assert sanitized["health"]["root"].startswith("sha256:")
+    assert sanitized["health"]["controllers"] == ["cpu", "memory", "pids"]
+    assert sanitized["observed"] == {
+        "cpu.max": "20000 100000",
+        "memory.max": "67108864",
+        "pids.max": "16",
+        "pid_attached": True,
+    }
+    assert "pid" not in sanitized["observed"]
+
+
+def test_secret_findings_summary_count_does_not_emit_finding_values():
+    findings = [
+        {"secret": "PRIVATE_TOKEN_1", "rule_id": "gitleaks"},
+        {"secret": "PRIVATE_TOKEN_2", "rule_id": "gitleaks"},
+    ]
+    count = count_findings_for_summary(findings)
+    assert count == 2
+    assert isinstance(count, int)
+    assert "PRIVATE_TOKEN_1" not in str(count)
+    assert "PRIVATE_TOKEN_2" not in str(count)
