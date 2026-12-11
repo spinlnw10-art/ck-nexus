@@ -33,7 +33,7 @@ EOF
 # --- [5] alias vps ---
 grep -q "vps()" ~/.bashrc || cat >> ~/.bashrc << 'EOF'
 vps() {
-  ssh -o StrictHostKeyChecking=accept-new root@162.35.28.151
+  ssh -o StrictHostKeyChecking=accept-new root@__CK_VPS_HOST__
 }
 EOF
 source ~/.bashrc

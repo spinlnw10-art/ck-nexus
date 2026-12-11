@@ -45,7 +45,7 @@ command -v rclone >/dev/null || curl -fsSL https://rclone.org/install.sh | bash
 rclone version | head -1
 cat <<'TXT'
 ขั้นต่อไป (ทำเอง ต้องใช้เบราว์เซอร์):
- 1. เครื่องคุณ:  ssh -L 53682:localhost:53682 root@162.35.28.151
+ 1. เครื่องคุณ:  ssh -L 53682:localhost:53682 root@__CK_VPS_HOST__
  2. ใน session นั้น:  rclone authorize "onedrive"
  3. เปิดลิงก์ที่ได้ในเบราว์เซอร์เครื่องคุณ แล้วเอา token ไปใส่ rclone config
  4. mount ด้วย: --vfs-cache-mode writes --buffer-size 8M (RAM เหลือน้อย)

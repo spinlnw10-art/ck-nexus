@@ -7,7 +7,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-HOST = "100.117.205.112"
+HOST = "__CK_N8N_HOST__"
 PORT = 8791
 BASE = "https://xtzsfd91.rpcld.co/api/v1"
 KEY_FILE = Path("/root/.config/n8n/api_key")
