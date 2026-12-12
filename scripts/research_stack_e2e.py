@@ -42,7 +42,6 @@ from idea_engine.research_repository import (
     ResearchSearchAttemptRecord,
 )
 
-
 STATE_FILE_ALLOWED_ROOTS = (
     Path.home() / ".cache" / "cknexus",
     Path("/tmp/cknexus-research-stack-e2e"),
