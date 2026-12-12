@@ -8,7 +8,6 @@ import pytest
 
 from integrations.rea.adapter import REAAdapter, REAError
 
-
 TOOL = 'reviewed_fixture_tool'
 
 
