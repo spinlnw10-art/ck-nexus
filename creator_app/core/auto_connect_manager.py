@@ -14,6 +14,7 @@ import contextlib
 import json
 import logging
 import os
+import random
 import socket
 import time
 from collections.abc import Awaitable, Callable
@@ -32,6 +33,16 @@ class ConnectionState(Enum):
     FAILED = "failed"
     WAITING_RETRY = "waiting_retry"
     OFFLINE_MODE = "offline_mode"
+
+
+_TRANSIENT_STATES = frozenset(
+    {
+        ConnectionState.CHECKING,
+        ConnectionState.CONNECTING,
+        ConnectionState.CONNECTED,
+        ConnectionState.WAITING_RETRY,
+    }
+)
 
 
 @dataclass
@@ -58,11 +69,30 @@ class AutoConnectConfig:
     max_retry_attempts: int = 5
     base_backoff_sec: float = 1.0
     max_backoff_sec: float = 300.0
+    jitter_ratio: float = 0.5  # 0 = no jitter; 0.5 = delay in [50%, 100%] of cap
     circuit_breaker_threshold: int = 3
     circuit_cooldown_sec: float = 60.0
     connect_timeout_sec: float = 5.0
     state_file: str = ".cknexus/auto_connect_state.json"
     offline_mode_enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if self.max_retry_attempts < 0:
+            raise ValueError("max_retry_attempts cannot be negative")
+        if self.base_backoff_sec < 0:
+            raise ValueError("base_backoff_sec cannot be negative")
+        if self.max_backoff_sec <= 0:
+            raise ValueError("max_backoff_sec must be positive")
+        if self.circuit_breaker_threshold < 1:
+            raise ValueError("circuit_breaker_threshold must be at least 1")
+        if not 0.0 <= self.jitter_ratio <= 1.0:
+            raise ValueError("jitter_ratio must be between 0 and 1")
+        if self.health_check_interval_sec <= 0:
+            raise ValueError("health_check_interval_sec must be positive")
+        if self.circuit_cooldown_sec < 0:
+            raise ValueError("circuit_cooldown_sec cannot be negative")
+        if self.connect_timeout_sec <= 0:
+            raise ValueError("connect_timeout_sec must be positive")
 
 
 class AutoConnectManager:
@@ -74,7 +104,8 @@ class AutoConnectManager:
         self._state_file = Path(self.config.state_file)
         self._running = False
         self._health_task: asyncio.Task | None = None
-        self._connect_lock = asyncio.Lock()
+        self._endpoint_locks: dict[str, asyncio.Lock] = {}
+        self._rng = random.SystemRandom()
         self.stats = {
             "total_connections": 0,
             "successful_connections": 0,
@@ -105,10 +136,14 @@ class AutoConnectManager:
             env_vars=env_vars,
             timeout_seconds=timeout_seconds,
         )
+        self._endpoint_locks[endpoint_id] = asyncio.Lock()
         logger.info("Registered endpoint: %s (priority=%d)", endpoint_id, priority)
 
     async def start(self) -> None:
         """เริ่มต้นการเชื่อมต่ออัตโอโมเติฟ."""
+        if self._running and self._health_task is not None and not self._health_task.done():
+            logger.debug("AutoConnect already running; start() ignored")
+            return
         self._running = True
         self._load_state()
 
@@ -183,8 +218,14 @@ class AutoConnectManager:
 
     async def _try_connect(self, endpoint: ConnectionEndpoint) -> None:
         """ลองเชื่อมต่อปลายทางหนึ่ง."""
-        async with self._connect_lock:
+        lock = self._endpoint_locks.setdefault(endpoint.endpoint_id, asyncio.Lock())
+        async with lock:
             if endpoint.state == ConnectionState.CONNECTED:
+                return
+
+            if endpoint.retry_attempts >= self.config.max_retry_attempts:
+                endpoint.state = ConnectionState.FAILED
+                logger.warning("Retry limit reached for %s", endpoint.endpoint_id)
                 return
 
             now = time.time()
@@ -217,6 +258,7 @@ class AutoConnectManager:
                 endpoint.state = ConnectionState.CONNECTED
                 endpoint.last_success = time.time()
                 endpoint.consecutive_failures = 0
+                endpoint.retry_attempts = 0
                 endpoint.circuit_open_until = 0.0
                 self.stats["successful_connections"] += 1
                 logger.info("Connected: %s", endpoint.endpoint_id)
@@ -229,9 +271,11 @@ class AutoConnectManager:
 
                 if endpoint.consecutive_failures >= self.config.circuit_breaker_threshold:
                     backoff = min(
-                        self.config.base_backoff_sec * (2 ** endpoint.retry_attempts),
+                        self.config.base_backoff_sec * (2 ** min(endpoint.retry_attempts, 32)),
                         self.config.max_backoff_sec,
                     )
+                    ratio = min(max(self.config.jitter_ratio, 0.0), 1.0)
+                    backoff *= 1.0 - ratio * self._rng.random()
                     endpoint.circuit_open_until = time.time() + backoff
                     endpoint.retry_attempts += 1
                     logger.warning(
@@ -290,6 +334,7 @@ class AutoConnectManager:
 
     async def _health_check_all(self) -> None:
         """รัน health checks ทั้งหมด."""
+        await self._recover_failed_endpoints()
         for endpoint in self.endpoints.values():
             if endpoint.health_check is None:
                 continue
@@ -308,6 +353,40 @@ class AutoConnectManager:
                 endpoint.consecutive_failures += 1
                 logger.warning("Health check failed for %s — will failover", endpoint.endpoint_id)
                 await self._try_connect(endpoint)
+
+    async def _recover_failed_endpoints(self) -> None:
+        """Bounded recovery for endpoints that are not connected.
+
+        Each pass makes at most one attempt per endpoint. The circuit/backoff in
+        ``_try_connect`` throttles attempts and ``max_retry_attempts`` stops them;
+        an exhausted endpoint stays FAILED until ``reset_endpoint`` is called.
+        """
+        recoverable = {
+            ConnectionState.DISCONNECTED,
+            ConnectionState.FAILED,
+            ConnectionState.WAITING_RETRY,
+        }
+        for endpoint in sorted(self.endpoints.values(), key=lambda e: e.priority):
+            if not self._running:
+                return
+            if endpoint.state not in recoverable:
+                continue
+            if endpoint.retry_attempts >= self.config.max_retry_attempts:
+                continue
+            if endpoint.circuit_open_until > time.time():
+                continue
+            if not self._preflight_check(endpoint):
+                continue
+            await self._try_connect(endpoint)
+
+    def reset_endpoint(self, endpoint_id: str) -> None:
+        """Operator action: clear the retry budget of an exhausted endpoint."""
+        endpoint = self.endpoints[endpoint_id]
+        endpoint.retry_attempts = 0
+        endpoint.consecutive_failures = 0
+        endpoint.circuit_open_until = 0.0
+        if endpoint.state != ConnectionState.CONNECTED:
+            endpoint.state = ConnectionState.DISCONNECTED
 
     def _save_state(self) -> None:
         if not self._state_file.parent.exists():
@@ -343,7 +422,11 @@ class AutoConnectManager:
                     ep = self.endpoints[eid]
                     if "state" in ep_state:
                         with contextlib.suppress(ValueError):
-                            ep.state = ConnectionState(ep_state["state"])
+                            restored = ConnectionState(ep_state["state"])
+                            # live-connection states are not valid across restarts
+                            if restored in _TRANSIENT_STATES:
+                                restored = ConnectionState.DISCONNECTED
+                            ep.state = restored
                     ep.consecutive_failures = ep_state.get("consecutive_failures", 0)
                     ep.last_success = ep_state.get("last_success", 0.0)
                     ep.last_failure = ep_state.get("last_failure", 0.0)
