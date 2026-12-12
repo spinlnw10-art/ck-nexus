@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 class UntrustedIntegrationUrl(ValueError):
@@ -68,3 +68,10 @@ def open_trusted_request(
     validate_trusted_https_url(request.full_url, trusted_hosts=trusted_hosts)
     opener = build_opener(_NoCredentialRedirectHandler())
     return opener.open(request, timeout=timeout)
+
+
+def open_direct_request(request: Request, *, timeout: float):
+    """Open a validated local request without proxy or redirect forwarding."""
+    return build_opener(ProxyHandler({}), _NoCredentialRedirectHandler()).open(
+        request, timeout=timeout
+    )

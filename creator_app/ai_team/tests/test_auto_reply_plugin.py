@@ -73,7 +73,7 @@ class FakeResponse:
     def __exit__(self, *_args):
         return False
 
-    def read(self):
+    def read(self, size: int = -1):
         return self.payload
 
 
@@ -194,3 +194,44 @@ def test_status_does_not_misreport_unprobed_provider_as_unhealthy():
 )
 def test_provider_endpoint_allowlist(url, expected):
     assert _approved_base_url(url) is expected
+
+
+def test_local_ollama_is_preferred_without_cloud_credentials():
+    calls = []
+
+    def open_url(request, *, timeout):
+        calls.append(request)
+        if request.full_url.endswith("/api/tags"):
+            return FakeResponse({"models": [{"name": "qwen2.5-coder:1.5b"}]})
+        return FakeResponse({"message": {"content": "local model answer"}})
+
+    plugin = AutoReplyPlugin(
+        pool_factory=lambda: None,
+        open_url=open_url,
+        local_ollama=True,
+        ollama_model="qwen2.5-coder:1.5b",
+    )
+    result = plugin.reply("Explain this code")
+
+    assert result["ok"] is True
+    assert result["provider"] == "ollama-local"
+    assert result["response"] == "local model answer"
+    assert len(calls) == 2
+    assert calls[0].full_url == "http://127.0.0.1:11434/api/tags"
+    assert calls[1].full_url == "http://127.0.0.1:11434/api/chat"
+    assert b"Authorization" not in calls[1].data
+
+
+def test_local_ollama_requires_loopback_endpoint():
+    with pytest.raises(ValueError, match="loopback-only"):
+        AutoReplyPlugin(local_ollama=True, ollama_base_url="http://example.com:11434")
+
+
+def test_existing_mcp_defaults_enable_local_ollama_from_environment(monkeypatch):
+    monkeypatch.setenv("CKNEXUS_OLLAMA_ENABLED", "yes")
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    monkeypatch.setenv("OLLAMA_MODEL", "test-local-model")
+    plugin = AutoReplyPlugin(pool_factory=lambda: None)
+    assert plugin.local_ollama is True
+    assert plugin.ollama_model == "test-local-model"
+    assert AutoReplyPlugin(local_ollama=False).local_ollama is False
