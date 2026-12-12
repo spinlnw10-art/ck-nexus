@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import pytest
+
 from creator_app.global_knowledge.connectors.searxng import SearchHit
 from scripts.research_stack_e2e import (
     compile_discovery,
     lineage_id_for_source,
     source_from_hit,
+    validated_state_file,
 )
 
 
@@ -61,3 +64,28 @@ def test_discovery_compilation_never_creates_claims_or_verification() -> None:
     assert artifact.verified is False
     assert artifact.ready_for_analysis is True
     assert decision.action.name == "READY_FOR_ANALYSIS"
+
+def test_state_file_rejects_parent_traversal(tmp_path, monkeypatch) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    monkeypatch.setattr(
+        "scripts.research_stack_e2e.STATE_FILE_ALLOWED_ROOTS", (allowed,)
+    )
+
+    with pytest.raises(ValueError, match="escapes allowed roots"):
+        validated_state_file(allowed / ".." / "outside.json")
+
+
+def test_state_file_rejects_symlink_escape(tmp_path, monkeypatch) -> None:
+    allowed = tmp_path / "allowed"
+    allowed.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = allowed / "state.json"
+    link.symlink_to(outside / "state.json")
+    monkeypatch.setattr(
+        "scripts.research_stack_e2e.STATE_FILE_ALLOWED_ROOTS", (allowed,)
+    )
+
+    with pytest.raises(ValueError, match="escapes allowed roots"):
+        validated_state_file(link)

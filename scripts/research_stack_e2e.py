@@ -43,6 +43,20 @@ from idea_engine.research_repository import (
 )
 
 
+STATE_FILE_ALLOWED_ROOTS = (
+    Path.home() / ".cache" / "cknexus",
+    Path("/tmp/cknexus-research-stack-e2e"),
+)
+
+
+def validated_state_file(path: Path) -> Path:
+    resolved_path = path.expanduser().resolve()
+    allowed_roots = tuple(root.resolve() for root in STATE_FILE_ALLOWED_ROOTS)
+    if not any(resolved_path.is_relative_to(root) for root in allowed_roots):
+        raise ValueError(f"state file path escapes allowed roots: {path}")
+    return resolved_path
+
+
 def source_from_hit(hit: SearchHit, *, observed_at: str) -> SourceRef:
     payload = json.dumps(
         {
@@ -333,7 +347,13 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     args = parser.parse_args()
-    os.makedirs(os.path.dirname(os.path.abspath(args.state_file)), mode=0o700, exist_ok=True)
+    args.state_file = validated_state_file(Path(args.state_file))
+    args.state_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    resolved_allowed_roots = tuple(
+        root.resolve() for root in STATE_FILE_ALLOWED_ROOTS
+    )
+    if args.state_file.parent in resolved_allowed_roots:
+        args.state_file.parent.chmod(0o700)
     if not args.database_url:
         parser.error("--database-url or CK_KNOWLEDGE_PG_TEST_URL is required")
     return args

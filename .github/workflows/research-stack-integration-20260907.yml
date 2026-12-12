@@ -41,7 +41,7 @@ permissions:
 env:
   CK_KNOWLEDGE_PG_TEST_URL: postgresql://postgres:postgres@127.0.0.1:5432/cknexus_knowledge_test
   CKNEXUS_SEARXNG_URL: http://127.0.0.1:8080/
-  CK_RESEARCH_E2E_STATE: /tmp/cknexus-research-stack-e2e.json
+  CK_RESEARCH_E2E_STATE: /tmp/cknexus-research-stack-e2e/state.json
 
 jobs:
   integration:
