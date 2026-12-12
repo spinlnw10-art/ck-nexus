@@ -80,6 +80,13 @@ def _content_matches_suffix(suffix: str, head: bytes) -> bool:
 def evaluate_attachment(
     filename: str, *, size_bytes: int, head: bytes | None = None
 ) -> AttachmentDecision:
+    """Header-level quarantine decision only.
+
+    ``head`` is a prefix, so archive structure, ZIP-bomb limits, OOXML markers,
+    and the full-file hash cannot be decided here. Anything released from this
+    decision must still pass ``services.email_gateway.attachments.scan_attachment``
+    on the stored file before it reaches the parser sandbox.
+    """
     if not filename or "\x00" in filename or "/" in filename or "\\" in filename:
         return AttachmentDecision(filename, False, "unsafe_filename")
     name = PurePosixPath(filename).name

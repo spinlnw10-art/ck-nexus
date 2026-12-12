@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
+pytest.importorskip("cryptography")
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
