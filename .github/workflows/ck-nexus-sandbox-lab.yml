@@ -1,0 +1,149 @@
+# CK-NEXUS Sandbox Lab
+# Isolated test area on GitHub-hosted runners. Uses mock data only.
+# No production secrets, no deploy, no merge. Read-only repo permissions.
+name: CK-NEXUS Sandbox Lab
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'integrations/**'
+      - 'tests/integrations/**'
+      - '.github/workflows/ck-nexus-sandbox-lab.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-docker:
+    name: Linux + Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: System info
+        run: |
+          uname -a
+          cat /etc/os-release
+          docker version
+          docker compose version
+      - name: Docker smoke test
+        run: docker run --rm alpine:3.20 sh -c 'echo sandbox-ok && apk --version'
+
+  databases:
+    name: PostgreSQL + MySQL + Redis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: sandbox
+          POSTGRES_PASSWORD: sandbox
+          POSTGRES_DB: sandbox
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U sandbox" --health-interval 5s --health-timeout 5s --health-retries 10
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: sandbox
+          MYSQL_DATABASE: sandbox
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -psandbox" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - name: Install clients
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client default-mysql-client redis-tools
+      - name: PostgreSQL check
+        env:
+          PGPASSWORD: sandbox
+        run: psql -h 127.0.0.1 -U sandbox -d sandbox -c 'select version();'
+      - name: MySQL check
+        run: mysql -h 127.0.0.1 -uroot -psandbox -e 'select version();'
+      - name: Redis check
+        run: redis-cli -h 127.0.0.1 ping
+
+  kubernetes-kind:
+    name: Kubernetes (kind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: ck-nexus-sandbox
+      - name: Cluster check
+        run: |
+          kubectl cluster-info
+          kubectl get nodes -o wide
+          kubectl run hello --image=busybox:1.36 --restart=Never -- echo sandbox-ok
+          kubectl wait --for=jsonpath='{.status.phase}'=Succeeded pod/hello --timeout=120s
+          kubectl logs hello
+
+  mock-apis:
+    name: Mock APIs (Prism, WireMock, Mockoon)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Write sample OpenAPI spec (mock data only)
+        run: |
+          mkdir -p sandbox
+          cat > sandbox/openapi.yaml <<'EOF'
+          openapi: 3.0.3
+          info: {title: CK-NEXUS Sandbox Mock, version: 0.0.1}
+          paths:
+            /health:
+              get:
+                responses:
+                  '200':
+                    description: ok
+                    content:
+                      application/json:
+                        example: {status: ok}
+          EOF
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Stoplight Prism
+        run: |
+          docker run -d --name prism -p 4010:4010 -v "$PWD/sandbox:/tmp" stoplight/prism:5 mock -h 0.0.0.0 /tmp/openapi.yaml
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:4010/health && break; sleep 2; done
+          curl -sf http://127.0.0.1:4010/health
+      - name: WireMock
+        run: |
+          docker run -d --name wiremock -p 8080:8080 wiremock/wiremock:3.9.1
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/__admin/mappings >/dev/null && break; sleep 2; done
+          curl -sf -X POST http://127.0.0.1:8080/__admin/mappings -d '{"request":{"method":"GET","url":"/health"},"response":{"status":200,"jsonBody":{"status":"ok"}}}'
+          curl -sf http://127.0.0.1:8080/health
+      - name: Mockoon CLI
+        continue-on-error: true
+        run: |
+          npx -y @mockoon/cli@9 start --data sandbox/openapi.yaml --port 3000 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/health && break; sleep 2; done
+          curl -sf http://127.0.0.1:3000/health
+
+  python-tests:
+    name: Python 3.11 integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dev deps
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; else pip install pytest; fi
+      - name: Run integration tests (if present)
+        run: |
+          if [ -d tests/integrations ]; then pytest -q tests/integrations; else echo 'no tests/integrations yet'; fi
