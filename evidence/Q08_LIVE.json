@@ -1,7 +1,7 @@
 {
   "gate": "Q08",
-  "github_head_sha": "d6c05ea17a93da6d1ec45f51f13b4c729dc99cc5",
-  "github_run_id": 44571579343,
+  "github_head_sha": "9e64f032cb7cacce9da5262274d837d93538a6e8",
+  "github_run_id": 48961409749,
   "postgresql_live": "PASS",
   "properties_verified": [
     "concurrent_single_winner",
@@ -11,7 +11,7 @@
   "redis_live": "PASS",
   "result": "PASS",
   "schema_version": 2,
-  "source_subject_manifest_sha256": "c69769737970b0a94dbde0abb172332a344a1930d9c1a8533476795072b49389",
+  "source_subject_manifest_sha256": "2351a96cc682c87c0f64b554929f25d1f73ba89944a6e61c0ec70ad886ca2de9",
   "stale_on_subject_change": true,
-  "verified_source_sha": "d6c05ea17a93da6d1ec45f51f13b4c729dc99cc5"
+  "verified_source_sha": "9e64f032cb7cacce9da5262274d837d93538a6e8"
 }
