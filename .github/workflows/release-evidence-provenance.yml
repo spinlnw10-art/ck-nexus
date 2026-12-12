@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 env:
-  EXPECTED_RELEASE_SUBJECT: d6f6399860a2afaa57cb747b0dbef1af23f7eb81e546cc76fa9dfb98c076bd00
+  EXPECTED_RELEASE_SUBJECT: e838c183633254f7311266650874534d09a75aa7696128bc600ead5d6b9ec890
 
 jobs:
   provenance:
