@@ -10,7 +10,11 @@ from creator_app.github_integration import GitHubIntegration
 
 
 def test_github_status_is_safe_when_token_missing(tmp_path: Path):
-    settings = Settings(allow_tokenless_loopback=True, database_path=tmp_path / "github-test.db", mock_ai=True)
+    settings = Settings(
+        allow_tokenless_loopback=True,
+        database_path=tmp_path / "github-test.db",
+        mock_ai=True,
+    )
     with TestClient(create_app(settings)) as client:
         response = client.get("/api/integrations/github/status")
         assert response.status_code == 200
