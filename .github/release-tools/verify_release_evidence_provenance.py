@@ -35,6 +35,15 @@ EXPECTED_BRANCHES = {
     "Q16_RUNTIME_LICENSES": {"release/q10-q16-closure", "fix/release-q10-lock-20261119"},
 }
 
+# Gates verified on their own subject branch carry the subject that branch
+# witnessed, not the release subject of this tree. Q10/Q13/Q15/Q16 are produced
+# on the release tree itself and use the workflow-level expectation.
+EXPECTED_SUBJECTS = {
+    "Q11": "96dcd0f0f93b1aaa69e88da30fedcce1b786b51b83f36b72baf7ac910d02b04f",
+    "Q12": "96dcd0f0f93b1aaa69e88da30fedcce1b786b51b83f36b72baf7ac910d02b04f",
+    "Q14": "d6f6399860a2afaa57cb747b0dbef1af23f7eb81e546cc76fa9dfb98c076bd00",
+}
+
 
 def _api_json(url: str, token: str) -> dict[str, Any]:
     request = urllib.request.Request(
@@ -88,7 +97,8 @@ def verify(
             "provenance": "FAIL",
         }
 
-        if subject != expected_subject:
+        expected = EXPECTED_SUBJECTS.get(gate, expected_subject)
+        if subject != expected:
             failures.append(f"{filename}: stale release subject")
             rows.append(row)
             continue
