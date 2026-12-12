@@ -10,7 +10,11 @@ from creator_app.integrations import GoogleDriveIntegration, SlackIntegration
 
 
 def test_integration_hub_is_safe_when_secrets_missing(tmp_path: Path):
-    settings = Settings(allow_tokenless_loopback=True, database_path=tmp_path / "hub.db", mock_ai=True)
+    settings = Settings(
+        allow_tokenless_loopback=True,
+        database_path=tmp_path / "hub.db",
+        mock_ai=True,
+    )
     with TestClient(create_app(settings)) as client:
         response = client.get("/api/integrations/status")
         assert response.status_code == 200
