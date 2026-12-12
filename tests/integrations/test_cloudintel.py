@@ -1,13 +1,12 @@
 """Save as tests/test_cloudintel_adapter.py. All transports are offline fakes."""
 
-from datetime import date, datetime
 import json
+from datetime import date, datetime
 from uuid import uuid4
 
 import pytest
 
 from integrations.cloudintel.adapter import CloudIntelClient, CloudIntelError
-
 
 DAY = date(2024, 2, 29)
 
