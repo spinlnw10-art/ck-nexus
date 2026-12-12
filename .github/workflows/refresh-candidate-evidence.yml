@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   refresh:
@@ -194,7 +194,7 @@ jobs:
           for name, payload in (
               ('Q05_MULTILANE.json',q05),('Q08_LIVE.json',q08),('Q09_GOVERNANCE_BINDING.json',q09)
           ):
-              with open(name,'w',encoding='utf-8') as handle:
+              with open('evidence/'+name,'w',encoding='utf-8') as handle:
                   json.dump(payload,handle,indent=2,sort_keys=True); handle.write('\n')
               print(name, json.dumps(payload, sort_keys=True))
           assert q05['result']=='PASS'
@@ -204,9 +204,23 @@ jobs:
         with:
           name: candidate-q05-q08-q09-${{ github.sha }}
           path: |
-            Q05_MULTILANE.json
-            Q08_LIVE.json
-            Q09_GOVERNANCE_BINDING.json
+            evidence/Q05_MULTILANE.json
+            evidence/Q08_LIVE.json
+            evidence/Q09_GOVERNANCE_BINDING.json
             q05-regression.xml
             bandit.json
           if-no-files-found: error
+      - name: Commit refreshed evidence
+        if: ${{ github.ref_name != 'main' }}
+        env:
+          TARGET_BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "ck-nexus-evidence-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add evidence/Q05_MULTILANE.json evidence/Q08_LIVE.json evidence/Q09_GOVERNANCE_BINDING.json
+          if git diff --cached --quiet; then
+            echo "evidence unchanged for this tree"
+            exit 0
+          fi
+          git commit -m "chore(evidence): refresh Q05/Q08/Q09 for candidate tree [skip ci]"
+          git push origin "HEAD:${TARGET_BRANCH}"

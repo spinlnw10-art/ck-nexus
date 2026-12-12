@@ -1,6 +1,6 @@
 {
   "gate": "Q05",
-  "github_run_id": 31815676512,
+  "github_run_id": 48961409749,
   "quality_lanes": {
     "bandit_reviewed_gate": "PASS",
     "compile": "PASS",
@@ -9,10 +9,10 @@
   },
   "result": "PASS",
   "schema_version": 2,
-  "source_sha": "cff65b59081036498b15eab837ffb4196c5f4523",
-  "source_tree": "5384506c020b83530c24255b9bf38cb00a7f683c",
+  "source_sha": "9e64f032cb7cacce9da5262274d837d93538a6e8",
+  "source_tree": "e513a1545ff29c7e37c6d2705b504f255b712fc2",
   "stale_on_subject_change": true,
-  "subject_manifest_sha256": "f4282bb352af74c2d7bc0148c3230d51207a4154956a650901403ff17868280c",
+  "subject_manifest_sha256": "2351a96cc682c87c0f64b554929f25d1f73ba89944a6e61c0ec70ad886ca2de9",
   "tests_failed": 0,
   "tests_passed": 218,
   "verification_level": "GITHUB_VERIFIED_CANDIDATE_TREE"
