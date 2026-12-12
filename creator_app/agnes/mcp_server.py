@@ -19,15 +19,32 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP
 
+from creator_app.agnes.gitlab_duo_mcp_tools import (
+    configure_gitlab_duo_dispatcher as _configure_gitlab_duo_dispatcher,
+)
+from creator_app.agnes.gitlab_duo_mcp_tools import (
+    gitlab_duo_flow_status,
+    gitlab_duo_start_flow,
+    gitlab_duo_status,
+)
 from creator_app.ai_team.auto_reply_plugin import AutoReplyError, AutoReplyPlugin
 from creator_app.ai_team.universal_system import UniversalSystem
+from creator_app.brain import BrainRuntime
+from creator_app.capability_fabric.catalog import (
+    ArtifactClass,
+    ArtifactStatus,
+    CapabilityCatalog,
+)
+from creator_app.cloud_workers import GitHubActionsCloudWorker
 from creator_app.control_plane import ControlPlaneOrchestrator
 from creator_app.control_plane.task_store import TaskStore
 from creator_app.control_plane.verification import ControlPlaneVerifier
@@ -37,12 +54,17 @@ from creator_app.core.self_capability_manager import (
     LEARNING_SOURCES,
     SelfCapabilityManager,
 )
+from creator_app.credential_broker import CredentialBroker
 from creator_app.dev_assistants import (
     DevAssistantFabric,
     DevExecutionContract,
     ExecutionPolicy,
     ExecutionRequest,
 )
+from creator_app.github_app import GitHubAppAuth
+from creator_app.global_knowledge.ebook_store import EbookKnowledgeStore
+from creator_app.global_knowledge.pinterest_store import PinterestReferenceStore
+from creator_app.pinterest_api import PinterestAPIClient, PinterestAPIError
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _DEFAULT_PORT = 8765
@@ -163,6 +185,15 @@ _SYSTEM: UniversalSystem | None = None
 _CAPABILITY_MANAGER: SelfCapabilityManager | None = None
 _DEV_ASSISTANT_FABRIC: DevAssistantFabric | None = None
 _DEV_EXECUTION_CONTRACT: DevExecutionContract | None = None
+_BRAIN_RUNTIME: BrainRuntime | None = None
+_CLOUD_WORKER: GitHubActionsCloudWorker | None = None
+_PINTEREST_CLIENT: PinterestAPIClient | None = None
+_PINTEREST_STORE: PinterestReferenceStore | None = None
+
+
+def configure_gitlab_duo_dispatcher(client) -> None:
+    """Trusted bootstrap hook; accepts only a fully governed adapter instance."""
+    _configure_gitlab_duo_dispatcher(client)
 
 
 def get_system() -> UniversalSystem:
@@ -171,6 +202,71 @@ def get_system() -> UniversalSystem:
     if _SYSTEM is None:
         _SYSTEM = UniversalSystem()
     return _SYSTEM
+
+
+def get_cloud_worker() -> GitHubActionsCloudWorker:
+    """Return the fixed-task GitHub cloud worker; disabled unless explicitly enabled."""
+    global _CLOUD_WORKER
+    if _CLOUD_WORKER is None:
+        broker = CredentialBroker.from_environment()
+        app_enabled = os.getenv("CKNEXUS_GITHUB_APP_ENABLED", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        auth = GitHubAppAuth(broker, enabled=app_enabled)
+        worker_enabled = os.getenv("CKNEXUS_CLOUD_WORKER_ENABLED", "false").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        _CLOUD_WORKER = GitHubActionsCloudWorker(
+            broker=broker,
+            github_app_auth=auth,
+            enabled=worker_enabled,
+            repository=os.getenv("CKNEXUS_CLOUD_WORKER_REPOSITORY", "CK-NEXUS-AI/ck-nexus").strip(),
+        )
+    return _CLOUD_WORKER
+
+
+def get_pinterest_client() -> PinterestAPIClient:
+    """Return a read-only Pinterest API v5 client using the credential broker."""
+    global _PINTEREST_CLIENT
+    if _PINTEREST_CLIENT is None:
+        _PINTEREST_CLIENT = PinterestAPIClient(CredentialBroker.from_environment())
+    return _PINTEREST_CLIENT
+
+
+PINTEREST_STATE_DIR = Path("/opt/cknexus-mcp/.state")
+PINTEREST_DB_NAME = "pinterest-references.sqlite3"
+
+
+def _pinterest_db_path() -> Path:
+    """Return the fixed catalogue path inside the private state directory.
+
+    The path is a constant. It is not read from the environment, so no variable can
+    point the SQLite catalogue outside ``PINTEREST_STATE_DIR``.
+    """
+    return PINTEREST_STATE_DIR / PINTEREST_DB_NAME
+
+
+def get_pinterest_store() -> PinterestReferenceStore:
+    """Return the local reference-only Pinterest metadata catalogue."""
+    global _PINTEREST_STORE
+    if _PINTEREST_STORE is None:
+        _PINTEREST_STORE = PinterestReferenceStore(_pinterest_db_path())
+    return _PINTEREST_STORE
+
+
+def get_brain_runtime() -> BrainRuntime:
+    """Return the unified, bounded CK-NEXUS cognitive runtime."""
+    global _BRAIN_RUNTIME
+    if _BRAIN_RUNTIME is None:
+        root = Path(__file__).resolve().parents[2]
+        _BRAIN_RUNTIME = BrainRuntime(root=root, cloud_worker=get_cloud_worker())
+    return _BRAIN_RUNTIME
 
 
 def get_capability_manager() -> SelfCapabilityManager:
@@ -205,7 +301,10 @@ mcp = FastMCP(
         "It selects a concise AI answer or a development plan; plan output is not "
         "execution evidence. Use cknexus_ai_provider_status for redacted readiness. "
         "Results do not promote Q10/Q11/Q12, do not constitute release evidence, "
-        "and do not authorize production mutation or merging PR #14."
+        "and do not authorize production mutation or merging any PR. "
+        "Use cknexus_cloud_worker_status before fixed remote validation; arbitrary shell "
+        "and production deployment are not available. Pinterest collection is read-only, "
+        "requires boards:read and pins:read, and stores metadata/image URLs only."
     ),
     host=_configured_host(),
     port=_configured_port(),
@@ -779,6 +878,93 @@ def cknexus_discovery_catalog() -> dict[str, Any]:
 
 
 @mcp.tool()
+def cknexus_capability_catalog(
+    artifact_class: str | None = None,
+    status: str | None = None,
+) -> dict[str, Any]:
+    """List typed CK-NEXUS capabilities; this inventory grants no execution rights."""
+    catalog_path = Path(__file__).resolve().parents[2] / "config" / "capability_catalog.json"
+    catalog = CapabilityCatalog.load(catalog_path)
+    items = catalog.list()
+    if artifact_class is not None:
+        items = tuple(
+            item for item in items if item.artifact_class is ArtifactClass(artifact_class)
+        )
+    if status is not None:
+        requested_status = ArtifactStatus(status)
+        items = tuple(item for item in items if item.status is requested_status)
+    return {
+        "schema_version": catalog.version,
+        "status": "catalog_only",
+        "execution_authorized": False,
+        "external_authority": "NONE",
+        "core_authority": "CK-NEXUS Core L3 only",
+        "count": len(items),
+        "artifacts": [
+            {
+                "id": item.artifact_id,
+                "name": item.name,
+                "class": item.artifact_class.value,
+                "status": item.status.value,
+                "integration_point": item.integration_point,
+                "authority_scope": item.authority_scope,
+                "license": item.license,
+                "source_url": item.source_url,
+                "capabilities": list(item.capabilities),
+                "notes": item.notes,
+            }
+            for item in items
+        ],
+        "production_status": "NO-GO",
+        "release_evidence": False,
+    }
+
+
+@mcp.tool()
+def cknexus_knowledge_search(query: str, limit: int = 8) -> dict[str, Any]:
+    """Search rights-cleared CK-NEXUS e-book knowledge with source/chunk citations."""
+    # Database location is a fixed service setting, never supplied by an MCP caller.
+    db_path = Path("/var/lib/cknexus-knowledge/ebooks.sqlite3")
+    hits = EbookKnowledgeStore(db_path).search_readonly(query, limit=limit)
+    return {
+        "status": "ok",
+        "mode": "lexical_retrieval",
+        "count": len(hits),
+        "knowledge_authority": "NONE",
+        "memory_write_performed": False,
+        "hits": [
+            {
+                "chunk_id": hit.chunk_id,
+                "source_sha256": hit.source_sha256,
+                "title": hit.title,
+                "filename": hit.filename,
+                "chapter_id": hit.chapter_id,
+                "chapter_order": hit.chapter_order,
+                "chunk_order": hit.chunk_order,
+                "rights_basis": hit.rights_basis,
+                "text": hit.text,
+            }
+            for hit in hits
+        ],
+    }
+
+
+@mcp.tool()
+def cknexus_knowledge_sources() -> dict[str, Any]:
+    """List indexed e-book sources and revocation state without exposing source contents."""
+    # Database location is a fixed service setting, never supplied by an MCP caller.
+    db_path = Path("/var/lib/cknexus-knowledge/ebooks.sqlite3")
+    documents = EbookKnowledgeStore(db_path).list_documents_readonly()
+    return {
+        "status": "ok",
+        "count": len(documents),
+        "knowledge_authority": "NONE",
+        "memory_write_performed": False,
+        "documents": list(documents),
+    }
+
+
+@mcp.tool()
 def cknexus_dev_assistants() -> dict[str, Any]:
     """Discover approved local developer assistants without installing or executing them."""
     fabric = get_dev_assistant_fabric()
@@ -871,18 +1057,64 @@ def _browser_url_denial(url: str) -> str | None:
     return None
 
 
+_BROWSER_ACTIONS = {"status", "open", "text", "title", "url", "screenshot"}
+_SCREENSHOT_PATH_PATTERN = re.compile(
+    re.escape(tempfile.gettempdir()) + r"/cknexus-browser-mcp-[0-9]+\.png\Z"
+)
+
+
 def _run_browser_tool(action: str, argument: str | None = None) -> dict[str, Any]:
-    """Invoke the root-owned allowlisting wrapper; never pass shell text."""
-    command = ["sudo", "-n", _BROWSER_WRAPPER, action]
-    if argument is not None:
-        command.append(argument)
+    """Invoke the fixed privileged wrapper; open URLs are sent over stdin, not argv."""
+    selected_action = action if action in _BROWSER_ACTIONS else None
+    if selected_action is None:
+        return {
+            "ok": False,
+            "error_code": "BROWSER_ACTION_DENIED",
+            "message": "Browser action is not allowed.",
+            "execution_state": "NOT_EXECUTED",
+            "secret_values_exposed": False,
+        }
+    input_value = None
+    if selected_action == "open":
+        if argument is None or _browser_url_denial(argument):
+            return {
+                "ok": False,
+                "error_code": "BROWSER_URL_DENIED",
+                "message": "Only approved HTTPS hosts are allowed.",
+                "execution_state": "NOT_EXECUTED",
+                "secret_values_exposed": False,
+            }
+        input_value = argument + "\n"
+    elif selected_action == "screenshot":
+        if argument is None or not _SCREENSHOT_PATH_PATTERN.fullmatch(argument):
+            return {
+                "ok": False,
+                "error_code": "SCREENSHOT_PATH_DENIED",
+                "message": "Screenshot path is outside the approved temporary-file pattern.",
+                "execution_state": "NOT_EXECUTED",
+                "secret_values_exposed": False,
+            }
+        input_value = argument + "\n"
+    elif argument is not None:
+        return {
+            "ok": False,
+            "error_code": "BROWSER_ARGUMENT_DENIED",
+            "message": "This browser action does not accept an argument.",
+            "execution_state": "NOT_EXECUTED",
+            "secret_values_exposed": False,
+        }
+
+    command = ["sudo", "-n", _BROWSER_WRAPPER, selected_action]
     try:
         completed = subprocess.run(
             command,
+            input=input_value,
             capture_output=True,
             text=True,
             timeout=35,
             check=False,
+            shell=False,
+            close_fds=True,
         )
     except (OSError, subprocess.TimeoutExpired):
         return {
@@ -900,7 +1132,7 @@ def _run_browser_tool(action: str, argument: str | None = None) -> dict[str, Any
             "execution_state": "NOT_EXECUTED",
             "secret_values_exposed": False,
         }
-    if action == "text":
+    if selected_action == "text":
         payload: Any = completed.stdout[:12000]
     else:
         try:
@@ -909,7 +1141,7 @@ def _run_browser_tool(action: str, argument: str | None = None) -> dict[str, Any
             payload = {"result": completed.stdout[:4000]}
     return {
         "ok": True,
-        "action": action,
+        "action": selected_action,
         "result": payload,
         "execution_state": "READ_ONLY_BROWSER_ACTION",
         "external_mutation_authorized": False,
@@ -966,8 +1198,234 @@ def cknexus_browser_read_page() -> dict[str, Any]:
 
 @mcp.tool()
 def cknexus_browser_screenshot() -> dict[str, Any]:
-    """Capture the current browser page to a fixed temporary path; read-only."""
-    return _run_browser_tool("screenshot", "/tmp/cknexus-browser-mcp.png")
+    """Capture the current browser page to a privileged wrapper-managed temp path."""
+    return _run_browser_tool("screenshot")
+
+
+@mcp.tool()
+def cknexus_brain_status() -> dict[str, Any]:
+    """Return the unified brain status without invoking models or external writes."""
+    return get_brain_runtime().status()
+
+
+@mcp.tool()
+def cknexus_brain_plan(request: str, priority: int = 2, context: str = "") -> dict[str, Any]:
+    """Decompose work into research, implementation, verification and security roles."""
+    try:
+        return get_brain_runtime().plan(request, priority=priority, context=context)
+    except ValueError as exc:
+        return _task_result_error("INVALID_BRAIN_PLAN", str(exc))
+
+
+@mcp.tool()
+def cknexus_brain_learning_context(task: str) -> dict[str, Any]:
+    """Return bounded learning context derived only from verified evidence summaries."""
+    return {
+        "context": get_brain_runtime().learning_context(task),
+        "raw_task_stored": False,
+        "authority": "NONE",
+    }
+
+
+@mcp.tool()
+def cknexus_brain_record_observation(
+    task: str,
+    outcome: str,
+    reason_code: str = "unspecified",
+    evidence_refs: list[str] | None = None,
+    metrics: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Record a bounded self-reported observation; this never asserts verification."""
+    try:
+        result = get_brain_runtime().record_observation(
+            task=task,
+            outcome=outcome,
+            reason_code=reason_code,
+            evidence_refs=evidence_refs or [],
+            metrics=metrics,
+        )
+        return {"ok": True, **result}
+    except ValueError as exc:
+        return _task_result_error("INVALID_BRAIN_OBSERVATION", str(exc))
+
+
+@mcp.tool()
+def cknexus_brain_propose_improvement(
+    candidate_type: str,
+    title: str,
+    rationale: str,
+    evidence_refs: list[str],
+) -> dict[str, Any]:
+    """Store a candidate improvement for Owner review; never auto-promotes it."""
+    try:
+        result = get_brain_runtime().propose_improvement(
+            candidate_type=candidate_type,
+            title=title,
+            rationale=rationale,
+            evidence_refs=evidence_refs,
+        )
+        return {"ok": True, **result}
+    except ValueError as exc:
+        return _task_result_error("INVALID_IMPROVEMENT_CANDIDATE", str(exc))
+
+
+@mcp.tool()
+def cknexus_brain_journal_summary() -> dict[str, Any]:
+    """Summarize persisted learning observations and pending improvement candidates."""
+    return get_brain_runtime().journal_summary()
+
+
+@mcp.tool()
+def cknexus_cloud_worker_status() -> dict[str, Any]:
+    """Show GitHub-hosted worker readiness; this call never dispatches a job."""
+    return get_brain_runtime().cloud_worker_status()
+
+
+@mcp.tool()
+def cknexus_cloud_worker_dispatch(task_kind: str, subject_sha: str) -> dict[str, Any]:
+    """Dispatch one fixed validation profile to a GitHub-hosted runner.
+
+    Only tests, security or full_validation are accepted. Arbitrary shell commands,
+    repository writes, merges and production deployment are not exposed.
+    """
+    try:
+        return get_brain_runtime().dispatch_cloud_worker(
+            task_kind=task_kind, subject_sha=subject_sha
+        )
+    except ValueError as exc:
+        return _task_result_error("INVALID_CLOUD_WORKER_REQUEST", str(exc))
+    except RuntimeError as exc:
+        return _task_result_error("CLOUD_WORKER_UNAVAILABLE", str(exc))
+
+
+@mcp.tool()
+def cknexus_cloud_worker_result(request_id: str) -> dict[str, Any]:
+    """Read the state of a previously submitted cloud validation request."""
+    try:
+        return get_brain_runtime().cloud_worker_result(request_id=request_id)
+    except ValueError as exc:
+        return _task_result_error("INVALID_CLOUD_WORKER_REQUEST", str(exc))
+    except RuntimeError as exc:
+        return _task_result_error("CLOUD_WORKER_UNAVAILABLE", str(exc))
+
+
+@mcp.tool()
+def cknexus_pinterest_status() -> dict[str, Any]:
+    """Show Pinterest read-only API readiness and collected reference counts."""
+    return {
+        **get_pinterest_client().status(),
+        **get_pinterest_store().summary(),
+        "authority": "NONE",
+        "image_bytes_downloaded": 0,
+    }
+
+
+@mcp.tool()
+def cknexus_pinterest_collect(board_ids: list[str], limit: int = 500) -> dict[str, Any]:
+    """Collect up to 500 public Pin metadata records from up to 25 public boards.
+
+    Requires a Pinterest API token with boards:read and pins:read. Stores source
+    metadata and image URLs only; it does not download, rehost, or train on images.
+    """
+    if not isinstance(board_ids, list) or not 1 <= len(board_ids) <= 25:
+        return _task_result_error(
+            "INVALID_PINTEREST_BOARDS", "board_ids must contain 1-25 board IDs"
+        )
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 500:
+        return _task_result_error("INVALID_PINTEREST_LIMIT", "limit must be between 1 and 500")
+    try:
+        client = get_pinterest_client()
+        if not client.status()["configured"]:
+            raise PinterestAPIError(
+                "Pinterest access token is not configured; connect a read-only API token "
+                "with boards:read and pins:read."
+            )
+        records_by_pin = {}
+        pages = 0
+        more_available = False
+        used_boards = []
+        for board_id in dict.fromkeys(board_ids):
+            remaining = limit - len(records_by_pin)
+            if remaining <= 0:
+                break
+            result = client.list_board_pins(board_id=board_id, limit=remaining)
+            for record in result["items"]:
+                records_by_pin[str(record["pin_id"])] = record
+            pages += int(result["page_count"])
+            used_boards.append(board_id)
+            more_available = more_available or bool(result["more_available"])
+        records = list(records_by_pin.values())
+        stored = get_pinterest_store().upsert(records)
+        return {
+            "ok": True,
+            "requested_limit": limit,
+            "collected_count": len(records),
+            "stored_count": stored,
+            "board_ids": used_boards,
+            "page_count": pages,
+            "more_available": more_available,
+            "image_url_count": sum(bool(x.get("image_url")) for x in records),
+            "image_bytes_downloaded": 0,
+            "rights_status": "unknown; do not reuse without rights review",
+            "reusable": False,
+            "authority": "NONE",
+            "external_mutation_authorized": False,
+        }
+    except (PinterestAPIError, ValueError) as exc:
+        return _task_result_error("PINTEREST_COLLECTION_FAILED", str(exc))
+
+
+@mcp.tool()
+def cknexus_pinterest_references(limit: int = 50, offset: int = 0) -> dict[str, Any]:
+    """List collected Pinterest Pin references with source attribution and image URLs."""
+    try:
+        store = get_pinterest_store()
+        return {
+            "items": store.list(limit=limit, offset=offset),
+            **store.summary(),
+            "image_bytes_downloaded": 0,
+            "authority": "NONE",
+        }
+    except ValueError as exc:
+        return _task_result_error("INVALID_PINTEREST_QUERY", str(exc))
+
+
+@mcp.tool()
+def cknexus_gitlab_duo_status() -> dict[str, Any]:
+    """Return redacted local readiness for the governed GitLab Duo dispatcher."""
+    return gitlab_duo_status()
+
+
+@mcp.tool()
+def cknexus_gitlab_duo_start_flow(
+    task_id: str,
+    goal: str,
+    workflow_definition: str,
+    source_branch: str,
+    agent_privileges: list[int],
+    confirmation_binding: str,
+    evidence_refs: list[str],
+    approval_ref: str,
+    project_id: str | None = None,
+) -> dict[str, Any]:
+    """Start one governed GitLab Duo flow; CK-NEXUS Core authorization is mandatory."""
+    return gitlab_duo_start_flow(
+        task_id=task_id,
+        goal=goal,
+        workflow_definition=workflow_definition,
+        source_branch=source_branch,
+        agent_privileges=agent_privileges,
+        confirmation_binding=confirmation_binding,
+        evidence_refs=evidence_refs,
+        approval_ref=approval_ref,
+        project_id=project_id,
+    )
+
+
+@mcp.tool()
+def cknexus_gitlab_duo_flow_status(workflow_id: int) -> dict[str, Any]:
+    """Poll a GitLab Duo flow through the configured Credential Broker."""
+    return gitlab_duo_flow_status(workflow_id)
 
 
 def run_server() -> None:

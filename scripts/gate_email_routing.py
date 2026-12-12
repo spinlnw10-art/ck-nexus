@@ -4,8 +4,14 @@ import json
 import os
 import urllib.request
 
+try:
+    from scripts._safe_http import require_loopback_url, safe_urlopen
+except ImportError:
+    from _safe_http import require_loopback_url, safe_urlopen
+
 
 def post(url, data):
+    url = require_loopback_url(url)
     req = urllib.request.Request(
         url,
         data=json.dumps(data).encode(),
@@ -15,7 +21,7 @@ def post(url, data):
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with safe_urlopen(req, timeout=10) as r:
         return json.load(r)
 
 

@@ -6,28 +6,11 @@ import sys
 from pathlib import Path
 
 REPOSITORY = "spinlnw10-art/ck-nexus"
-CLOSURE_SHA = "512837c8b1a3e6e8e844252a1b0781d8de011b07"
-CLOSURE_TREE = "43f9cb9691a0d028a1ef396a0a475c5cd80c4a99"
-RUNTIME_SOURCE_SHA = "4cf17cd3befaafeaf64cd4c149739133aa220f73"
-RUNTIME_SOURCE_TREE = "dfe3888bb6adc9aebbb0351efe4a06006f4e0a48"
-RUNTIME_SUBJECT = "96dcd0f0f93b1aaa69e88da30fedcce1b786b51b83f36b72baf7ac910d02b04f"
-RUNTIME_PATHS = (
-    "app",
-    "creator_app",
-    "services",
-    "gateway",
-    "orchestration",
-    "idea_engine",
-    "migrations",
-    "deploy",
-    "observability",
-    "Dockerfile",
-    "docker-compose.prod.yml",
-    "main.py",
-    "pyproject.toml",
-    "uv.lock",
-)
-
+CLOSURE_SHA = "a55a8d36b0a1b61b426c5d59ab44ebd841eb8d53"
+CLOSURE_TREE = "19038af4121b61667789bc7e83705e9dbf4cd141"
+RUNTIME_SOURCE_SHA = "ad2fac7aa0752117dde065c7ad9b0b8d41136aa2"
+RUNTIME_SOURCE_TREE = "eb2074176319072ca3f31d5c8c990752ba849b0a"
+RUNTIME_SUBJECT = "772662ac4ed60e785f30370c0c66bfdf8f798ea5f67fe13063404b20f2f74200"
 
 def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
@@ -61,10 +44,20 @@ def main() -> int:
         failures.append(f"runtime_source_unavailable:{type(exc).__name__}")
 
     try:
-        tree_listing = git("ls-tree", "-r", RUNTIME_SOURCE_SHA, "--", *RUNTIME_PATHS)
-        import hashlib
-
-        subject = hashlib.sha256((tree_listing + "\n").encode()).hexdigest()
+        repository_root = Path(__file__).resolve().parents[2]
+        calculator = repository_root / "scripts" / "release_subject.py"
+        subject = subprocess.check_output(
+            [
+                sys.executable,
+                str(calculator),
+                "--scope",
+                "runtime",
+                "--ref",
+                RUNTIME_SOURCE_SHA,
+            ],
+            cwd=repository_root,
+            text=True,
+        ).strip()
         checks["runtime_subject"] = subject
         if subject != RUNTIME_SUBJECT:
             failures.append("runtime_subject_mismatch")
@@ -75,7 +68,7 @@ def main() -> int:
         q10 = load("evidence/Q10_DEPENDENCY_AUDIT.json")
         checks["q10_component_result"] = q10.get("component_result")
         checks["q10_gate_result"] = q10.get("gate_result")
-        checks["q10_deep_scan"] = q10.get("codex_security_deep_scan")
+        checks["q10_open_source_security_scan"] = q10.get("open_source_security_scan")
         if q10.get("release_subject_manifest_sha256") != RUNTIME_SUBJECT:
             failures.append("q10_stale_subject")
         if q10.get("component_result") != "PASS":

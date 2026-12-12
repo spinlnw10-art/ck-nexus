@@ -1,0 +1,53 @@
+services:
+  ck-nexus-node:
+    build: .
+    image: ck-nexus:2.0.0
+    container_name: ck-nexus
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      HOST: "0.0.0.0"
+      CKNEXUS_DB: "/data/ck-nexus.db"
+      CKNEXUS_DEMO: "0"
+      CKNEXUS_SCHEDULER: "1"
+      CKNEXUS_ADMIN_EMAIL: "${CKNEXUS_ADMIN_EMAIL:?set CKNEXUS_ADMIN_EMAIL}"
+      CKNEXUS_ADMIN_PASSWORD: "${CKNEXUS_ADMIN_PASSWORD:?set CKNEXUS_ADMIN_PASSWORD}"
+      # Empty turns /api/system/tick off. `:?` would reject an empty value, so
+      # the plain `-` form is used on purpose.
+      CKNEXUS_CRON_TOKEN: "${CKNEXUS_CRON_TOKEN:-}"
+      HTTPS: "1"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.ck-nexus-node.rule=Host(`${CKNEXUS_HOST:?set CKNEXUS_HOST}`)"
+      - "traefik.http.routers.ck-nexus-node.entrypoints=websecure"
+      - "traefik.http.routers.ck-nexus-node.tls=true"
+      - "traefik.http.routers.ck-nexus-node.tls.certresolver=letsencrypt"
+      - "traefik.http.services.ck-nexus-node.loadbalancer.server.port=8787"
+      - "traefik.docker.network=${CKNEXUS_TRAEFIK_NETWORK:-traefik}"
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - cknexus_data:/data
+    networks:
+      - default
+      - traefik
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+volumes:
+  # The running host keeps its database in the existing volume cknexus_data, so
+  # this file adopts that volume instead of creating an empty one. A host that
+  # deployed from an earlier version of this file has cknexus_node_data instead:
+  # rename it first, or the container starts on an empty database.
+  #   docker volume create cknexus_data_copy
+  #   docker run --rm -v cknexus_node_data:/from -v cknexus_data:/to alpine cp -a /from/. /to/
+  cknexus_data:
+    external: true
+
+networks:
+  traefik:
+    external: true
+    name: ${CKNEXUS_TRAEFIK_NETWORK:-traefik}

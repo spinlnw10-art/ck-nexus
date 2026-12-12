@@ -6,14 +6,16 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 
+from creator_app.access_guard import enforce_access_token
 from creator_app.development_control import (
     COMPETENCY_CRITERIA,
     DevelopmentState,
     DevelopmentStatusStore,
+    default_development_status_db_path,
     evaluate_competency,
 )
 
@@ -55,15 +57,14 @@ CONTROL_GROUPS: tuple[dict[str, Any], ...] = (
     },
     {
         "id": "development",
-        "title": "Development Council & Codex",
+        "title": "Development Council & OpenCode",
         "summary": (
             "Multi-role development council, advisory orchestration and gated "
-            "Codex execution."
+            "OpenCode execution."
         ),
-        "prefixes": ("/api/dev-team", "/api/codex"),
+        "prefixes": ("/api/dev-team",),
         "modules": (
             "creator_app/dev_team.py",
-            "creator_app/codex_bridge.py",
             "orchestration/",
         ),
         "deep_link": "/demo",
@@ -195,7 +196,7 @@ def install_unified_control(app: FastAPI) -> FastAPI:
     development_store = DevelopmentStatusStore(
         os.environ.get(
             "CKNEXUS_DEVELOPMENT_STATUS_DB",
-            "~/.local/state/ck-nexus/development-status.sqlite3",
+            str(default_development_status_db_path()),
         )
     )
     human_approval_token = os.environ.get("CKNEXUS_HUMAN_APPROVAL_TOKEN", "").strip()
@@ -257,22 +258,14 @@ def install_unified_control(app: FastAPI) -> FastAPI:
         )
 
     async def require_control_token(
+        request: Request,
         authorization: str | None = Header(default=None),
     ) -> None:
-        expected = settings.access_token
-        if not expected:
-            return
-        supplied = ""
-        if authorization and authorization.startswith("Bearer "):
-            supplied = authorization.removeprefix("Bearer ").strip()
-        if not supplied or not hmac.compare_digest(supplied, expected):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "error": "UNAUTHORIZED",
-                    "message": "A valid CK-NEXUS access token is required.",
-                },
-            )
+        enforce_access_token(
+            settings,
+            authorization,
+            request.client.host if request.client else None,
+        )
 
     @app.get("/control", include_in_schema=False)
     async def unified_control_page() -> FileResponse:
@@ -356,7 +349,7 @@ def install_unified_control(app: FastAPI) -> FastAPI:
         missing = [key for key in required if not str(payload.get(key, "")).strip()]
         if missing:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "MISSING_FIELDS", "fields": missing},
             )
         authorize_development_mutation(payload, x_cknexus_human_approval)
@@ -390,14 +383,14 @@ def install_unified_control(app: FastAPI) -> FastAPI:
     ) -> dict[str, Any]:
         if not str(payload.get("actor", "")).strip():
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "ACTOR_REQUIRED"},
             )
         authorize_development_mutation(payload, x_cknexus_human_approval)
         for field_name in ("human_reviewed", "merged"):
             if field_name in payload and not isinstance(payload[field_name], bool):
                 raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    status_code=422,
                     detail={
                         "error": "BOOLEAN_FIELD_REQUIRED",
                         "field": field_name,
@@ -451,7 +444,7 @@ def install_unified_control(app: FastAPI) -> FastAPI:
         answers = payload.get("answers")
         if not isinstance(answers, dict):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "ANSWERS_REQUIRED"},
             )
         invalid_boolean_fields = [
@@ -461,7 +454,7 @@ def install_unified_control(app: FastAPI) -> FastAPI:
         ]
         if invalid_boolean_fields:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={
                     "error": "BOOLEAN_ANSWERS_REQUIRED",
                     "fields": invalid_boolean_fields,
@@ -470,7 +463,7 @@ def install_unified_control(app: FastAPI) -> FastAPI:
         human_confirmed_value = payload.get("human_confirmed", False)
         if not isinstance(human_confirmed_value, bool):
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "HUMAN_CONFIRMED_MUST_BE_BOOLEAN"},
             )
         human_confirmed = human_confirmed_value
@@ -496,7 +489,7 @@ def install_unified_control(app: FastAPI) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={"error": "INVALID_ASSESSMENT", "message": str(exc)},
             ) from exc
         return development_store.save_competency(
@@ -540,8 +533,6 @@ def install_unified_control(app: FastAPI) -> FastAPI:
             "development": {
                 "council_enabled": bool(settings.dev_team_enabled),
                 "council_ready": bool(app.state.dev_team.ready),
-                "codex_enabled": bool(settings.codex_enabled),
-                "codex_ready": bool(app.state.codex_bridge.ready),
             },
             "integrations": {
                 "github": github,

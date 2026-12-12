@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+from creator_app.access_guard import is_loopback_host, is_placeholder_secret, is_runtime_secret
+
 RUNTIME_ROOT = Path.cwd()
+KNOWN_ENVIRONMENTS = frozenset({"development", "test", "staging", "production"})
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -48,23 +52,19 @@ class Settings:
     ollama_enabled: bool = False
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
+    ollama_num_ctx: int = 4096
+    ollama_num_predict: int = 256
     database_url: str = ""
     session_database_url: str = ""
     database_path: Path = RUNTIME_ROOT / "data" / "cknexus.db"
     mock_ai: bool = False
     access_token: str = ""
+    bind_host: str = "127.0.0.1"
     max_prompt_chars: int = 8_000
     history_limit: int = 30
     rate_limit_per_minute: int = 10
     run_timeout_seconds: int = 90
     max_request_bytes: int = 65_536
-    codex_enabled: bool = False
-    codex_bin: str = "codex"
-    codex_home: Path | None = None
-    codex_workspace: Path = RUNTIME_ROOT
-    codex_sandbox: str = "read-only"
-    codex_timeout_seconds: int = 600
-    codex_max_output_chars: int = 100_000
     email_gateway_enabled: bool = False
     email_database_url: str = ""
     email_database_path: Path | None = None
@@ -104,12 +104,28 @@ class Settings:
     connector_registry_path: Path = RUNTIME_ROOT / "data" / "connector-registry.json"
     connector_evidence_path: Path = RUNTIME_ROOT / "data" / "connector-evidence.jsonl"
     connector_timeout_seconds: int = 8
+    development_status_root: Path | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
         configured_root = os.getenv("CKNEXUS_HOME", "").strip()
         runtime_root = Path(configured_root).expanduser() if configured_root else Path.cwd()
         runtime_root = runtime_root.resolve()
+        # Load the private Termux provider-key file only when it is a regular,
+        # user-owned file with no group/other permissions. Never print its values.
+        provider_key_file = Path.home() / ".config" / "ck-nexus" / "provider-keys.env"
+        try:
+            key_stat = provider_key_file.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            key_stat = None
+        if key_stat is not None:
+            if (
+                not stat.S_ISREG(key_stat.st_mode)
+                or key_stat.st_uid != os.getuid()
+                or stat.S_IMODE(key_stat.st_mode) & 0o077
+            ):
+                raise RuntimeError("Private provider-key file permissions or ownership are unsafe.")
+            load_dotenv(provider_key_file, override=False)
         load_dotenv(runtime_root / ".env.local", override=False)
         database_value = os.getenv("CKNEXUS_DATABASE_PATH", "data/cknexus.db")
         database_path = Path(database_value)
@@ -128,16 +144,6 @@ class Settings:
                 email_database_path = runtime_root / email_database_path
         else:
             email_database_path = database_path
-
-        codex_workspace_value = os.getenv("CKNEXUS_CODEX_WORKSPACE", "").strip()
-        codex_workspace = (
-            Path(codex_workspace_value).expanduser() if codex_workspace_value else runtime_root
-        ).resolve()
-        codex_home_value = os.getenv("CKNEXUS_CODEX_HOME", "").strip()
-        codex_home = Path(codex_home_value).expanduser().resolve() if codex_home_value else None
-        codex_sandbox = os.getenv("CKNEXUS_CODEX_SANDBOX", "read-only").strip()
-        if codex_sandbox not in {"read-only", "workspace-write"}:
-            codex_sandbox = "read-only"
 
         database_url = os.getenv("CKNEXUS_DATABASE_URL", "").strip()
         session_database_url = os.getenv("CKNEXUS_SESSION_DATABASE_URL", "").strip()
@@ -180,6 +186,7 @@ class Settings:
             connector_evidence_path = runtime_root / connector_evidence_path
 
         configured = cls(
+            development_status_root=runtime_root if configured_root else None,
             environment=(
                 os.getenv("CKNEXUS_ENVIRONMENT", "development").strip().lower() or "development"
             ),
@@ -222,11 +229,18 @@ class Settings:
                 or "http://127.0.0.1:11434"
             ),
             ollama_model=os.getenv("OLLAMA_MODEL", "").strip(),
+            ollama_num_ctx=_as_int(
+                os.getenv("CKNEXUS_OLLAMA_NUM_CTX"), default=4096, minimum=2048, maximum=8192
+            ),
+            ollama_num_predict=_as_int(
+                os.getenv("CKNEXUS_OLLAMA_NUM_PREDICT"), default=256, minimum=64, maximum=1024
+            ),
             database_url=database_url,
             session_database_url=session_database_url,
             database_path=database_path,
             mock_ai=_as_bool(os.getenv("CKNEXUS_MOCK_AI"), default=False),
             access_token=os.getenv("CKNEXUS_ACCESS_TOKEN", ""),
+            bind_host=os.getenv("CKNEXUS_HOST", "127.0.0.1").strip() or "127.0.0.1",
             max_prompt_chars=_as_int(
                 os.getenv("CKNEXUS_MAX_PROMPT_CHARS"),
                 default=8_000,
@@ -256,23 +270,6 @@ class Settings:
                 default=65_536,
                 minimum=8_192,
                 maximum=1_048_576,
-            ),
-            codex_enabled=_as_bool(os.getenv("CKNEXUS_CODEX_ENABLED"), default=False),
-            codex_bin=os.getenv("CKNEXUS_CODEX_BIN", "codex").strip() or "codex",
-            codex_home=codex_home,
-            codex_workspace=codex_workspace,
-            codex_sandbox=codex_sandbox,
-            codex_timeout_seconds=_as_int(
-                os.getenv("CKNEXUS_CODEX_TIMEOUT_SECONDS"),
-                default=600,
-                minimum=30,
-                maximum=3_600,
-            ),
-            codex_max_output_chars=_as_int(
-                os.getenv("CKNEXUS_CODEX_MAX_OUTPUT_CHARS"),
-                default=100_000,
-                minimum=1_000,
-                maximum=500_000,
             ),
             email_database_url=os.getenv("CKNEXUS_EMAIL_DATABASE_URL", "").strip(),
             email_gateway_enabled=_as_bool(
@@ -362,11 +359,29 @@ class Settings:
         return configured
 
     def validate_startup(self) -> None:
-        """Fail closed for production-only authentication invariants.
+        """Fail closed for authentication invariants.
 
-        Development and staging remain usable for local evidence collection. Production
-        must never silently expose protected routes because a secret was omitted.
+        Network exposure is decided by the bind address, never by the environment name:
+        any non-loopback bind requires a real access token in every environment, a
+        placeholder token is always refused, and unknown environment names are refused.
+        Loopback-only development stays usable without a token. Production additionally
+        requires every enabled integration secret.
         """
+        if self.environment not in KNOWN_ENVIRONMENTS:
+            allowed = ", ".join(sorted(KNOWN_ENVIRONMENTS))
+            raise RuntimeError(
+                f"Startup blocked: unknown CKNEXUS_ENVIRONMENT {self.environment!r}; "
+                f"use one of {allowed}."
+            )
+        if is_placeholder_secret(self.access_token):
+            raise RuntimeError(
+                "Startup blocked: CKNEXUS_ACCESS_TOKEN is a placeholder; configure a real secret."
+            )
+        if not is_loopback_host(self.bind_host) and not is_runtime_secret(self.access_token):
+            raise RuntimeError(
+                f"Startup blocked: CKNEXUS_HOST={self.bind_host!r} is not loopback; "
+                "configure CKNEXUS_ACCESS_TOKEN or bind to 127.0.0.1."
+            )
         if self.environment != "production":
             return
 
@@ -390,7 +405,4 @@ class Settings:
 
 
 def _is_runtime_secret(value: str) -> bool:
-    candidate = value.strip()
-    if not candidate:
-        return False
-    return not candidate.upper().startswith("CHANGE_ME")
+    return is_runtime_secret(value)

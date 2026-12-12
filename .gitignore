@@ -19,7 +19,9 @@ dist/
 data/*.db
 data/*.db-shm
 data/*.db-wal
-data/codex-home/
+data/*.sqlite3
+data/*.sqlite3-shm
+data/*.sqlite3-wal
 evals/results/*.json
 .env.p0
 releases/p0-evidence/private/
@@ -28,3 +30,6 @@ backups/
 evidence/
 *.bak*
 .full-test-fastpath.*
+
+data/dev_status.json
+data/qwen_probe_state.json

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — attachment content validation (#66)
+
+- Attachment quarantine now applies the ZIP structure and bomb limits to `.docx` and `.xlsx`, not only `.zip`, so a bomb cannot bypass the ratio check by taking an Office extension.
+- OOXML attachments must carry `[Content_Types].xml`, and nested archives inside any zip-based attachment are rejected rather than inspected.
+- The scanned SHA-256 is re-verified before release; an attachment that changes during quarantine is rejected with `content_changed_during_scan`.
+
 ## 0.2.0 R7 — Credential Broker & Provider Cutover
 
 - Added a least-privilege Credential Broker with consumer-bound leases, explicit credential policy, ephemeral runtime secrets, and redacted status surfaces.
