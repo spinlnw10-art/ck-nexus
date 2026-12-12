@@ -1,16 +1,15 @@
 """File: tests/test_opik_adapter.py. All external I/O is replaced by fakes."""
 
-from dataclasses import FrozenInstanceError
-from datetime import datetime, timedelta, timezone
 import json
+from dataclasses import FrozenInstanceError
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from integrations.opik.adapter import ExportError, OpikAdapter
 
-
 TRACE_ID = '01912345-6789-7abc-8def-0123456789ab'
-START = datetime(2026, 1, 1, tzinfo=timezone.utc)
+START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def trace(adapter, **overrides):
