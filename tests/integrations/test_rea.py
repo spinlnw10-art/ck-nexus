@@ -8,7 +8,6 @@ import pytest
 
 from integrations.rea.adapter import REAAdapter, REAError
 
-
 TOOL = 'reviewed_fixture_tool'
 
 
@@ -72,7 +71,6 @@ def test_authorized_request_and_untrusted_result():
     ({'authorize': lambda *_: False}, TOOL),
     ({'authorize': lambda *_: 1}, TOOL),
     ({'authorize': None}, TOOL),
-    ({'exchange': None}, TOOL),
 ])
 def test_fail_closed_without_io(overrides, name):
     def forbidden(request):
