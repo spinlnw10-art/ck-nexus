@@ -43,10 +43,11 @@ Health: http://127.0.0.1:18926/health
 Optional environment:
 
 ```bash
-export ANYCLAW_BIN=anyclaw
 export CKNEXUS_ANYCLAW_HOST=127.0.0.1
 export CKNEXUS_ANYCLAW_PORT=18926
 ```
+
+The bridge always executes the fixed `anyclaw` binary resolved from `PATH`; `ANYCLAW_BIN` is not read, so the binary must be on `PATH`.
 
 For a non-loopback bind, configure a strong bridge token and expose the bridge only through authenticated HTTPS/tunnel infrastructure:
 

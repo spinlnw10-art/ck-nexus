@@ -1,0 +1,21 @@
+{
+  "id": "axis",
+  "version": "2.4.0",
+  "source": {
+    "repo": "spinlnw10-art/Lab-solocorp-os2.4",
+    "commit": "2511130ee75f202bbcbc6eb95f9d0fefa34912e5",
+    "license": "MIT"
+  },
+  "provides": {
+    "connectors": ["content", "engineering", "legal", "product", "qa"],
+    "skills": ["@axis/qa/smoke-test"],
+    "agents": ["qa", "legal", "cfo", "engineering"],
+    "workflows": ["loop_runner/news_daily"]
+  },
+  "requires": {
+    "ck_nexus": ">=0.2.0",
+    "bus": ">=0.6.0"
+  },
+  "risk": "medium",
+  "quarantined": true
+}

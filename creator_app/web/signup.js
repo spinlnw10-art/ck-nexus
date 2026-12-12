@@ -10,15 +10,15 @@ async function init() {
   }
   renderProviders();
   populateSelect();
-  autoScan();
+  await autoScan();
 }
 
 function getDefaultProviders() {
   return [
-    { name: "Groq", slug: "groq", icon: "⚡", tier: "free", env_key: "GROQ_API_KEY", description: "Fast inference, generous free tier", free_models: ["llama-3.3-70b-versatile", "gemma2-9b-it"], signup_url: "https://console.groq.com/keys" },
+    { name: "Groq", slug: "groq", icon: "⚡", tier: "freemium", env_key: "GROQ_API_KEY", description: "Free-tier access may be available; account pricing and quota vary", free_models: ["openai/gpt-oss-20b", "openai/gpt-oss-120b"], signup_url: "https://console.groq.com/keys" },
     { name: "Cerebras", slug: "cerebras", icon: "🧠", tier: "free", env_key: "CEREBRAS_API_KEY", description: "Ultra-fast inference speeds", free_models: ["llama-3.3-70b", "llama-3.1-8b"], signup_url: "https://cloud.cerebras.ai/" },
     { name: "OpenRouter", slug: "openrouter", icon: "🔀", tier: "free", env_key: "OPENROUTER_API_KEY", description: "Gateway to 100+ models, many free", free_models: ["meta-llama/llama-3.3-70b-instruct:free", "qwen/qwen-2.5-72b-instruct:free"], signup_url: "https://openrouter.ai/keys" },
-    { name: "Google Gemini", slug: "gemini", icon: "💎", tier: "free", env_key: "GEMINI_API_KEY", description: "Google's latest models, free tier", free_models: ["gemini-2.0-flash", "gemini-1.5-flash"], signup_url: "https://aistudio.google.com/apikey" },
+    { name: "Google Gemini", slug: "gemini", icon: "💎", tier: "freemium", env_key: "GEMINI_API_KEY", description: "Free-tier access may be available; project billing and quota vary", free_models: ["gemini-2.0-flash", "gemini-1.5-flash"], signup_url: "https://aistudio.google.com/apikey" },
     { name: "DeepSeek", slug: "deepseek", icon: "🔍", tier: "free", env_key: "DEEPSEEK_API_KEY", description: "Strong reasoning, free credits", free_models: ["deepseek-chat", "deepseek-reasoner"], signup_url: "https://platform.deepseek.com/" },
     { name: "Together AI", slug: "together", icon: "🤝", tier: "free", env_key: "TOGETHER_API_KEY", description: "Open-source model hosting", free_models: ["meta-llama/Llama-3-70b-chat-hf"], signup_url: "https://api.together.xyz/settings/api-keys" },
     { name: "Mistral AI", slug: "mistral", icon: "🌊", tier: "free", env_key: "MISTRAL_API_KEY", description: "European AI, free tier", free_models: ["mistral-small-latest"], signup_url: "https://console.mistral.ai/api-keys/" },
@@ -175,7 +175,8 @@ async function addKey() {
   const result = document.getElementById('addResult');
 
   if (!slug || !key) {
-    result.innerHTML = '<span style="color:#ef4444">⚠️ Select provider and enter API key</span>';
+    result.textContent = '⚠️ Select provider and enter API key';
+    result.style.color = '#ef4444';
     return;
   }
 
@@ -187,14 +188,17 @@ async function addKey() {
     });
     const data = await resp.json();
     if (data.success) {
-      result.innerHTML = `<span style="color:#22c55e">✅ Key added for ${slug}</span>`;
+      result.textContent = `✅ Key added for ${slug}`;
+      result.style.color = '#22c55e';
       document.getElementById('apiKeyInput').value = '';
-      scanProviders();
+      await scanProviders();
     } else {
-      result.innerHTML = `<span style="color:#ef4444">❌ ${data.error}</span>`;
+      result.textContent = `❌ ${String(data.error || 'Provider key could not be added')}`;
+      result.style.color = '#ef4444';
     }
   } catch (e) {
-    result.innerHTML = '<span style="color:#ef4444">❌ Backend not connected</span>';
+    result.textContent = '❌ Backend not connected';
+    result.style.color = '#ef4444';
   }
 }
 
@@ -202,22 +206,36 @@ async function validateAll() {
   const panel = document.getElementById('resultsPanel');
   const list = document.getElementById('resultsList');
   panel.style.display = 'block';
-  list.innerHTML = '<p>⏳ Validating all keys...</p>';
+  list.textContent = '⏳ Validating all keys...';
 
   try {
     const resp = await fetch('/api/providers/validate-all');
     const results = await resp.json();
-    list.innerHTML = results.map(r => `
-      <div class="result-item">
-        <span class="result-icon">${r.icon}</span>
-        <span class="result-name">${r.name}</span>
-        <span class="result-badge ${r.valid ? 'badge-valid' : 'badge-invalid'}">
-          ${r.valid ? '✅ VALID' : '❌ ' + r.error}
-        </span>
-      </div>
-    `).join('');
+    if (!Array.isArray(results)) throw new TypeError('Invalid provider validation response');
+
+    list.textContent = '';
+    for (const row of results) {
+      const result = row && typeof row === 'object' ? row : {};
+      const item = document.createElement('div');
+      item.className = 'result-item';
+
+      const icon = document.createElement('span');
+      icon.className = 'result-icon';
+      icon.textContent = String(result.icon ?? '');
+
+      const name = document.createElement('span');
+      name.className = 'result-name';
+      name.textContent = String(result.name ?? '');
+
+      const badge = document.createElement('span');
+      badge.className = 'result-badge ' + (result.valid ? 'badge-valid' : 'badge-invalid');
+      badge.textContent = result.valid ? '✅ VALID' : '❌ ' + String(result.error || 'Invalid');
+
+      item.append(icon, name, badge);
+      list.append(item);
+    }
   } catch (e) {
-    list.innerHTML = '<p>❌ Backend not connected</p>';
+    list.textContent = '❌ Backend not connected';
   }
 }
 
@@ -267,11 +285,20 @@ function generateEnv() {
 
 function copyEnv() {
   const content = document.getElementById('envContent').textContent;
-  navigator.clipboard.writeText(content).then(() => {
-    const btn = event.target;
-    btn.textContent = '✅ Copied!';
-    setTimeout(() => btn.textContent = '📋 Copy', 2000);
-  });
+  const btn = document.activeElement;
+  navigator.clipboard.writeText(content)
+    .then(() => {
+      if (btn instanceof HTMLElement) {
+        btn.textContent = '✅ Copied!';
+        setTimeout(() => { btn.textContent = '📋 Copy'; }, 2000);
+      }
+    })
+    .catch((error) => {
+      if (btn instanceof HTMLElement) btn.textContent = '❌ Copy failed';
+      console.error('Unable to copy environment configuration', error);
+    });
 }
 
-init();
+void init().catch((error) => {
+  console.error('Signup initialization failed', error);
+});
